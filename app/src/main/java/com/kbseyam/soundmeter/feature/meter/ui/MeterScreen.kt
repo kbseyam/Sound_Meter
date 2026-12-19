@@ -1,81 +1,1042 @@
 package com.kbseyam.soundmeter.feature.meter.ui
 
+import android.content.res.Configuration
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.kbseyam.soundmeter.R
+import com.kbseyam.soundmeter.core.audio.AudioErrorReason
+import com.kbseyam.soundmeter.core.audio.AudioSessionStatus
+import com.kbseyam.soundmeter.core.audio.AutoPauseReason
 import com.kbseyam.soundmeter.core.audio.MeterSnapshot
+import com.kbseyam.soundmeter.core.settings.GraphDuration
+import com.kbseyam.soundmeter.core.settings.ResponseMode
+import com.kbseyam.soundmeter.core.ui.components.ExpressiveFloatingToolbar
+import com.kbseyam.soundmeter.core.ui.theme.SoundLevelBand
+import com.kbseyam.soundmeter.core.ui.theme.SoundMeterReadoutTextStyles
+import com.kbseyam.soundmeter.core.ui.theme.SoundMeterTheme
+import com.kbseyam.soundmeter.feature.meter.domain.MicPermissionState
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
+import kotlin.math.sin
+
+private val FLOATING_TOOLBAR_CLEARANCE = 88.dp
+
+private enum class MeterScreenMode {
+    PERMISSION,
+    LOADING,
+    ERROR,
+    METER,
+}
 
 /**
- * Minimal placeholder screen for Part 5 to verify Navigation 3 routing, transitions,
- * Predictive Back, `MeterViewModel` survival, and live theme wiring.
+ * Primary live sound level meter screen.
  *
- * Replaced in Part 6 with the final Canvas gauge, graph, and `HorizontalFloatingToolbar`.
+ * Performance guarantee:
+ * - [snapshot] (~20 Hz fast path) is NEVER collected or read in `MeterScreen`'s composition body.
+ *   It is forwarded directly to leaf Draw-phase `Canvas` composables and tiny mapped readout
+ *   leaves so header, stats, timer, and toolbar stay completely free of per-tick recomposition.
+ *
+ * Edge-to-edge & adaptive guarantees:
+ * - Full-bleed background draws behind status and navigation bars.
+ * - Single `safeDrawingPadding()` wraps the foreground content container (zero double padding).
+ * - Adapts between single-column portrait and side-by-side landscape/wide layout without
+ *   `NavigationSuiteScaffold`.
  */
 @Composable
 fun MeterScreen(
     uiState: MeterUiState,
-    @Suppress("UNUSED_PARAMETER") snapshot: StateFlow<MeterSnapshot>,
+    snapshot: StateFlow<MeterSnapshot>,
     onTogglePause: () -> Unit,
     onReset: () -> Unit,
     onRetry: () -> Unit,
+    onPermissionStateChanged: (MicPermissionState) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
+    val permissionActions = rememberMicPermissionActions(onPermissionStateChanged)
+    val formatter = rememberMeterFormatter()
+
+    // Keep screen awake only when requested and while this screen is active.
+    val view = LocalView.current
+    val keepScreenOn = uiState.keepScreenOn
+    DisposableEffect(view, keepScreenOn) {
+        view.keepScreenOn = keepScreenOn
+        onDispose {
+            view.keepScreenOn = false
+        }
+    }
+
+    val screenMode = when {
+        uiState.permissionState != MicPermissionState.GRANTED -> MeterScreenMode.PERMISSION
+        uiState.status is AudioSessionStatus.Starting ||
+            uiState.status is AudioSessionStatus.Retrying -> MeterScreenMode.LOADING
+        uiState.status is AudioSessionStatus.Error -> MeterScreenMode.ERROR
+        else -> MeterScreenMode.METER
+    }
+
+    val canControlPlayback = uiState.permissionState == MicPermissionState.GRANTED
+    val canReset = uiState.hasData || uiState.elapsedActiveMs > 0L
+
+    val motionScheme = MaterialTheme.motionScheme
+    val colorScheme = MaterialTheme.colorScheme
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colorScheme.background),
     ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                .safeDrawingPadding(),
+        ) {
+            val isWideOrLandscape = maxWidth >= 600.dp || maxWidth > maxHeight
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+            ) {
+                MeterTopBar(
+                    uiState = uiState,
+                    formatter = formatter,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = if (isWideOrLandscape) 8.dp else 10.dp),
+                )
+
+                AnimatedContent(
+                    targetState = screenMode,
+                    transitionSpec = {
+                        (fadeIn(motionScheme.defaultEffectsSpec()) +
+                            scaleIn(
+                                initialScale = 0.96f,
+                                animationSpec = motionScheme.fastSpatialSpec(),
+                            )) togetherWith fadeOut(motionScheme.fastEffectsSpec())
+                    },
+                    label = "meter_screen_mode",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) { mode ->
+                    when (mode) {
+                        MeterScreenMode.PERMISSION -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                MicPermissionCard(
+                                    permissionState = uiState.permissionState,
+                                    onGrantPermission = permissionActions.requestPermission,
+                                    onOpenAppSettings = permissionActions.openAppSettings,
+                                )
+                            }
+                        }
+
+                        MeterScreenMode.LOADING -> {
+                            val title = when (uiState.status) {
+                                is AudioSessionStatus.Retrying ->
+                                    stringResource(R.string.status_retrying_title)
+                                else ->
+                                    stringResource(R.string.status_starting_title)
+                            }
+                            val body = when (val status = uiState.status) {
+                                is AudioSessionStatus.Retrying -> stringResource(
+                                    R.string.status_retrying_body,
+                                    isolateLtr(formatter.formatInt(status.attempt)),
+                                    isolateLtr(formatter.formatInt(status.maxAttempts)),
+                                )
+                                else -> stringResource(R.string.status_starting_body)
+                            }
+                            if (uiState.hasData) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
+                                ) {
+                                    MeterLiveContent(
+                                        uiState = uiState,
+                                        snapshot = snapshot,
+                                        formatter = formatter,
+                                        isWideOrLandscape = isWideOrLandscape,
+                                        isDimmed = true,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    MicLoadingCard(
+                                        title = title,
+                                        body = body,
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .padding(horizontal = 8.dp),
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    MicLoadingCard(
+                                        title = title,
+                                        body = body,
+                                    )
+                                }
+                            }
+                        }
+
+                        MeterScreenMode.ERROR -> {
+                            val errorReason = (uiState.status as? AudioSessionStatus.Error)?.reason
+                                ?: AudioErrorReason.INITIALIZATION_FAILED
+                            if (uiState.hasData) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
+                                ) {
+                                    MeterLiveContent(
+                                        uiState = uiState,
+                                        snapshot = snapshot,
+                                        formatter = formatter,
+                                        isWideOrLandscape = isWideOrLandscape,
+                                        isDimmed = true,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    MicErrorCard(
+                                        reason = errorReason,
+                                        onRetry = onRetry,
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .padding(horizontal = 8.dp),
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    MicErrorCard(
+                                        reason = errorReason,
+                                        onRetry = onRetry,
+                                    )
+                                }
+                            }
+                        }
+
+                        MeterScreenMode.METER -> {
+                            MeterLiveContent(
+                                uiState = uiState,
+                                snapshot = snapshot,
+                                formatter = formatter,
+                                isWideOrLandscape = isWideOrLandscape,
+                                isDimmed = uiState.isPaused,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
+                            )
+                        }
+                    }
+                }
+            }
+
+            MeterBottomToolbar(
+                isManuallyPaused = uiState.isManuallyPaused,
+                canControlPlayback = canControlPlayback,
+                canReset = canReset,
+                onTogglePause = onTogglePause,
+                onReset = onReset,
+                onOpenSettings = onOpenSettings,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MeterLiveContent(
+    uiState: MeterUiState,
+    snapshot: StateFlow<MeterSnapshot>,
+    formatter: MeterFormatter,
+    isWideOrLandscape: Boolean,
+    isDimmed: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (isWideOrLandscape) {
+        Row(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(0.45f)
+                    .fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            ) {
+                SoundLevelGauge(
+                    snapshot = snapshot,
+                    showDecimal = uiState.showDecimal,
+                    formatter = formatter,
+                    isDimmed = isDimmed,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .widthIn(max = 260.dp)
+                        .fillMaxWidth(),
+                )
+                MeterStatsRow(
+                    minDb = uiState.minDb,
+                    avgDb = uiState.avgDb,
+                    maxDb = uiState.maxDb,
+                    showDecimal = uiState.showDecimal,
+                    formatter = formatter,
+                    isDimmed = isDimmed,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            SoundLevelGraphCard(
+                snapshot = snapshot,
+                graphDurationSeconds = uiState.graphDuration.seconds,
+                formatter = formatter,
+                isDimmed = isDimmed,
+                modifier = Modifier
+                    .weight(0.55f)
+                    .fillMaxHeight(),
+            )
+        }
+    } else {
+        Column(
+            modifier = modifier,
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.54f),
+                contentAlignment = Alignment.Center,
+            ) {
+                SoundLevelGauge(
+                    snapshot = snapshot,
+                    showDecimal = uiState.showDecimal,
+                    formatter = formatter,
+                    isDimmed = isDimmed,
+                    modifier = Modifier
+                        .widthIn(max = 310.dp)
+                        .fillMaxHeight(),
+                )
+            }
+
+            MeterStatsRow(
+                minDb = uiState.minDb,
+                avgDb = uiState.avgDb,
+                maxDb = uiState.maxDb,
+                showDecimal = uiState.showDecimal,
+                formatter = formatter,
+                isDimmed = isDimmed,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            SoundLevelGraphCard(
+                snapshot = snapshot,
+                graphDurationSeconds = uiState.graphDuration.seconds,
+                formatter = formatter,
+                isDimmed = isDimmed,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.46f)
+                    .heightIn(min = 148.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MeterTopBar(
+    uiState: MeterUiState,
+    formatter: MeterFormatter,
+    modifier: Modifier = Modifier,
+) {
+    val unit = stringResource(R.string.unit_db)
+    val timerText = formatter.formatElapsedTime(uiState.elapsedActiveMs)
+    val timerDescription = stringResource(R.string.cd_session_timer, timerText)
+    val modeLabel = when (uiState.responseMode) {
+        ResponseMode.FAST -> stringResource(R.string.mode_fast)
+        ResponseMode.SLOW -> stringResource(R.string.mode_slow)
+    }
+
+    val (label, dotColor, containerColor, contentColor) = resolveStatusBadgeStyle(uiState)
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Sound Meter",
-                style = MaterialTheme.typography.headlineMedium,
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
-            Text(
-                text = "Status: ${uiState.status::class.simpleName}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "Paused: manual=${uiState.isManuallyPaused}, auto=${uiState.activeAutoPauseReasons}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "Response: ${uiState.responseMode} • Cal: ${uiState.calibrationOffsetDb} dB • Window: ${uiState.graphDuration.seconds}s",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Button(onClick = onOpenSettings) {
-                Text(text = "Open Settings")
+
+            Surface(
+                shape = MaterialTheme.shapes.full,
+                color = containerColor,
+                modifier = Modifier.semantics(mergeDescendants = true) {},
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(MaterialTheme.shapes.full)
+                            .background(dotColor),
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        color = contentColor,
+                        maxLines = 1,
+                    )
+                }
             }
-            OutlinedButton(onClick = onTogglePause) {
-                Text(text = if (uiState.isManuallyPaused) "Resume" else "Pause")
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // Active-only Session Timer (~1 Hz on slow path).
+            Surface(
+                shape = MaterialTheme.shapes.full,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.clearAndSetSemantics {
+                    contentDescription = timerDescription
+                },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_timer_24),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = timerText,
+                        style = SoundMeterReadoutTextStyles.sessionTimer,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
             }
-            OutlinedButton(onClick = onReset) {
-                Text(text = "Reset")
-            }
-            OutlinedButton(onClick = onRetry) {
-                Text(text = "Retry")
+
+            // Response mode badge (Fast / Slow).
+            MetadataPill(text = modeLabel)
+
+            // Calibration badge shown only when non-zero.
+            if (abs(uiState.calibrationOffsetDb) >= 0.05f) {
+                val calFormatted = formatter.formatCalibrationOffset(uiState.calibrationOffsetDb, unit)
+                MetadataPill(
+                    text = stringResource(R.string.calibration_badge, calFormatted),
+                )
             }
         }
     }
 }
+
+@Composable
+private fun MetadataPill(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.full,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
+}
+
+private data class StatusBadgeStyle(
+    val label: String,
+    val dotColor: Color,
+    val containerColor: Color,
+    val contentColor: Color,
+)
+
+@Composable
+private fun resolveStatusBadgeStyle(uiState: MeterUiState): StatusBadgeStyle {
+    val colorScheme = MaterialTheme.colorScheme
+    val soundColors = SoundMeterTheme.soundLevelColors
+
+    return when {
+        uiState.permissionState != MicPermissionState.GRANTED -> StatusBadgeStyle(
+            label = stringResource(R.string.status_paused_permission),
+            dotColor = colorScheme.error,
+            containerColor = colorScheme.errorContainer,
+            contentColor = colorScheme.onErrorContainer,
+        )
+        uiState.status is AudioSessionStatus.Running -> StatusBadgeStyle(
+            label = stringResource(R.string.status_live),
+            dotColor = soundColors.quiet,
+            containerColor = soundColors.quietContainer,
+            contentColor = soundColors.onQuietContainer,
+        )
+        uiState.isManuallyPaused -> StatusBadgeStyle(
+            label = stringResource(R.string.status_paused_manual),
+            dotColor = colorScheme.onSecondaryContainer,
+            containerColor = colorScheme.secondaryContainer,
+            contentColor = colorScheme.onSecondaryContainer,
+        )
+        AutoPauseReason.SETTINGS_OPEN in uiState.activeAutoPauseReasons -> StatusBadgeStyle(
+            label = stringResource(R.string.status_paused_settings),
+            dotColor = colorScheme.onSurfaceVariant,
+            containerColor = colorScheme.surfaceContainerHighest,
+            contentColor = colorScheme.onSurfaceVariant,
+        )
+        AutoPauseReason.APP_BACKGROUNDED in uiState.activeAutoPauseReasons -> StatusBadgeStyle(
+            label = stringResource(R.string.status_paused_background),
+            dotColor = colorScheme.onSurfaceVariant,
+            containerColor = colorScheme.surfaceContainerHighest,
+            contentColor = colorScheme.onSurfaceVariant,
+        )
+        AutoPauseReason.PERMISSION_MISSING in uiState.activeAutoPauseReasons -> StatusBadgeStyle(
+            label = stringResource(R.string.status_paused_permission),
+            dotColor = colorScheme.error,
+            containerColor = colorScheme.errorContainer,
+            contentColor = colorScheme.onErrorContainer,
+        )
+        uiState.status is AudioSessionStatus.Starting ||
+            uiState.status is AudioSessionStatus.Retrying -> StatusBadgeStyle(
+            label = stringResource(R.string.status_starting_title),
+            dotColor = colorScheme.primary,
+            containerColor = colorScheme.primaryContainer,
+            contentColor = colorScheme.onPrimaryContainer,
+        )
+        uiState.status is AudioSessionStatus.Error -> StatusBadgeStyle(
+            label = stringResource(R.string.error_title),
+            dotColor = colorScheme.error,
+            containerColor = colorScheme.errorContainer,
+            contentColor = colorScheme.onErrorContainer,
+        )
+        else -> StatusBadgeStyle(
+            label = stringResource(R.string.status_paused_auto),
+            dotColor = colorScheme.onSurfaceVariant,
+            containerColor = colorScheme.surfaceContainerHighest,
+            contentColor = colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun MeterStatsRow(
+    minDb: Float,
+    avgDb: Float,
+    maxDb: Float,
+    showDecimal: Boolean,
+    formatter: MeterFormatter,
+    isDimmed: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        StatCard(
+            label = stringResource(R.string.stat_min),
+            valueDb = minDb,
+            showDecimal = showDecimal,
+            formatter = formatter,
+            isDimmed = isDimmed,
+            modifier = Modifier.weight(1f),
+        )
+        StatCard(
+            label = stringResource(R.string.stat_avg),
+            valueDb = avgDb,
+            showDecimal = showDecimal,
+            formatter = formatter,
+            isDimmed = isDimmed,
+            modifier = Modifier.weight(1f),
+        )
+        StatCard(
+            label = stringResource(R.string.stat_max),
+            valueDb = maxDb,
+            showDecimal = showDecimal,
+            formatter = formatter,
+            isDimmed = isDimmed,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun StatCard(
+    label: String,
+    valueDb: Float,
+    showDecimal: Boolean,
+    formatter: MeterFormatter,
+    isDimmed: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val unit = stringResource(R.string.unit_db)
+    val placeholder = stringResource(R.string.value_placeholder)
+    val hasValue = valueDb.isFinite()
+    val numericText = if (hasValue) {
+        isolateLtr(formatter.formatDbValue(valueDb, showDecimal, placeholder))
+    } else {
+        placeholder
+    }
+    val accessibleValue = if (hasValue) {
+        formatter.formatDbWithUnit(valueDb, showDecimal, unit, placeholder)
+    } else {
+        placeholder
+    }
+    val contentDesc = stringResource(R.string.cd_stat_reading, label, accessibleValue)
+
+    val soundColors = SoundMeterTheme.soundLevelColors
+    val valueColor = if (hasValue) {
+        soundColors.colorFor(SoundLevelBand.fromDecibels(valueDb))
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        modifier = modifier.clearAndSetSemantics {
+            contentDescription = contentDesc
+        },
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = numericText,
+                    style = SoundMeterReadoutTextStyles.statValue,
+                    color = valueColor.copy(alpha = if (isDimmed) 0.6f else 1f),
+                    maxLines = 1,
+                )
+                if (hasValue) {
+                    Text(
+                        text = unit,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDimmed) 0.5f else 0.8f),
+                        maxLines = 1,
+                        modifier = Modifier.padding(bottom = 3.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Floating expressive toolbar anchored at the bottom containing:
+ * - Reset (`LongPress` haptic)
+ * - Morphing Pause / Resume [ToggleButton] (`ToggleOff` / `ToggleOn` haptics)
+ * - Settings
+ *
+ * Play / Pause / Reset icons are never mirrored in RTL.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MeterBottomToolbar(
+    isManuallyPaused: Boolean,
+    canControlPlayback: Boolean,
+    canReset: Boolean,
+    onTogglePause: () -> Unit,
+    onReset: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalHapticFeedback.current
+    val stateDesc = stringResource(
+        if (isManuallyPaused) R.string.state_paused else R.string.state_measuring,
+    )
+    val toggleLabel = stringResource(
+        if (isManuallyPaused) R.string.action_resume else R.string.action_pause,
+    )
+    val toggleContentDesc = stringResource(
+        if (isManuallyPaused) R.string.cd_resume else R.string.cd_pause,
+    )
+
+    ExpressiveFloatingToolbar(
+        modifier = modifier,
+        leadingContent = {
+            IconButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onReset()
+                },
+                enabled = canReset,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_restart_alt_24),
+                    contentDescription = stringResource(R.string.cd_reset),
+                )
+            }
+        },
+        trailingContent = {
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_settings_24),
+                    contentDescription = stringResource(R.string.cd_settings),
+                )
+            }
+        },
+    ) {
+        ToggleButton(
+            checked = isManuallyPaused,
+            onCheckedChange = { willPause ->
+                haptics.performHapticFeedback(
+                    if (willPause) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+                )
+                onTogglePause()
+            },
+            enabled = canControlPlayback,
+            icon = {
+                Icon(
+                    painter = painterResource(
+                        if (isManuallyPaused) R.drawable.ic_play_arrow_24 else R.drawable.ic_pause_24,
+                    ),
+                    contentDescription = null,
+                )
+            },
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+            modifier = Modifier
+                .height(48.dp)
+                .semantics {
+                    contentDescription = toggleContentDesc
+                    stateDescription = stateDesc
+                },
+        ) {
+            Text(
+                text = toggleLabel,
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+// region Previews
+
+@Composable
+private fun rememberPreviewSnapshotFlow(
+    currentDb: Float = 67.4f,
+    peakHoldDb: Float = 86.2f,
+    includeGap: Boolean = true,
+): StateFlow<MeterSnapshot> = remember(currentDb, peakHoldDb, includeGap) {
+    val capacity = 300
+    val samples = FloatArray(capacity) { idx ->
+        if (includeGap && idx in 140..150) {
+            Float.NaN
+        } else {
+            val t = idx / 18.0
+            val base = 58.0 + 18.0 * sin(t) + 9.0 * sin(t * 2.7 + 0.8)
+            base.toFloat().coerceIn(28f, 102f)
+        }
+    }
+    MutableStateFlow(
+        MeterSnapshot(
+            currentDb = currentDb,
+            peakHoldDb = peakHoldDb,
+            graphSamples = samples,
+            graphCapacity = capacity,
+            sequenceNumber = 42L,
+        ),
+    )
+}
+
+private val previewLiveState = MeterUiState(
+    status = AudioSessionStatus.Running,
+    permissionState = MicPermissionState.GRANTED,
+    minDb = 41.3f,
+    avgDb = 63.8f,
+    maxDb = 89.4f,
+    elapsedActiveMs = 84_000L,
+    hasData = true,
+    responseMode = ResponseMode.FAST,
+    calibrationOffsetDb = 2f,
+    graphDuration = GraphDuration.SECONDS_30,
+    showDecimal = true,
+)
+
+@Preview(name = "Meter — Portrait Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun MeterScreenPortraitLightPreview() {
+    val snapshot = rememberPreviewSnapshotFlow()
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = previewLiveState,
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Meter — Portrait Dark",
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    showBackground = true,
+    widthDp = 412,
+    heightDp = 915,
+)
+@Composable
+private fun MeterScreenPortraitDarkPreview() {
+    val snapshot = rememberPreviewSnapshotFlow(currentDb = 88.6f, peakHoldDb = 96.4f)
+    SoundMeterTheme(darkTheme = true) {
+        MeterScreen(
+            uiState = previewLiveState.copy(maxDb = 96.4f),
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Meter — Arabic RTL",
+    locale = "ar",
+    showBackground = true,
+    widthDp = 412,
+    heightDp = 915,
+)
+@Composable
+private fun MeterScreenArabicRtlPreview() {
+    val snapshot = rememberPreviewSnapshotFlow()
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = previewLiveState,
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(name = "Meter — Landscape Wide", showBackground = true, widthDp = 840, heightDp = 420)
+@Composable
+private fun MeterScreenLandscapePreview() {
+    val snapshot = rememberPreviewSnapshotFlow()
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = previewLiveState,
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(name = "Meter — Manual Pause", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun MeterScreenPausedPreview() {
+    val snapshot = rememberPreviewSnapshotFlow()
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = previewLiveState.copy(
+                status = AudioSessionStatus.PausedManual,
+                isManuallyPaused = true,
+                showDecimal = false,
+            ),
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(name = "Meter — Loading / Retrying", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun MeterScreenLoadingPreview() {
+    val snapshot = remember { MutableStateFlow(MeterSnapshot()) }
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = MeterUiState(
+                status = AudioSessionStatus.Retrying(
+                    attempt = 1,
+                    maxAttempts = 2,
+                    lastReason = AudioErrorReason.INITIALIZATION_FAILED,
+                ),
+                permissionState = MicPermissionState.GRANTED,
+            ),
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(name = "Meter — Permission Denied", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun MeterScreenPermissionDeniedPreview() {
+    val snapshot = remember { MutableStateFlow(MeterSnapshot()) }
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = MeterUiState(
+                permissionState = MicPermissionState.DENIED,
+            ),
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Meter — Permission Permanently Denied",
+    showBackground = true,
+    widthDp = 412,
+    heightDp = 915,
+)
+@Composable
+private fun MeterScreenPermissionPermanentPreview() {
+    val snapshot = remember { MutableStateFlow(MeterSnapshot()) }
+    SoundMeterTheme(darkTheme = true) {
+        MeterScreen(
+            uiState = MeterUiState(
+                permissionState = MicPermissionState.PERMANENTLY_DENIED,
+            ),
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(name = "Meter — Error", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+private fun MeterScreenErrorPreview() {
+    val snapshot = remember { MutableStateFlow(MeterSnapshot()) }
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = MeterUiState(
+                status = AudioSessionStatus.Error(AudioErrorReason.INITIALIZATION_FAILED),
+                permissionState = MicPermissionState.GRANTED,
+            ),
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+// endregion

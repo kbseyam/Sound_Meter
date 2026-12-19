@@ -1,0 +1,70 @@
+<resources>
+    <string name="app_name">قياس مستوى الصوت</string>
+
+    <!-- Common units and placeholders -->
+    <string name="unit_db">dB</string>
+    <string name="value_placeholder">—</string>
+    <string name="db_with_unit">%1$s\u00A0%2$s</string>
+
+    <!-- Response modes (keep standard acoustic abbreviations in Latin) -->
+    <string name="mode_fast">سريع</string>
+    <string name="mode_slow">بطيء</string>
+
+    <!-- Meter stats and timer -->
+    <string name="stat_min">الأدنى</string>
+    <string name="stat_avg">المتوسط</string>
+    <string name="stat_max">الأعلى</string>
+    <string name="stat_peak_hold">الذروة</string>
+    <string name="session_timer_label">الوقت النشط</string>
+    <string name="graph_title">سجل المستوى</string>
+    <string name="graph_duration_badge">%1$s ث</string>
+    <string name="calibration_badge">معايرة %1$s</string>
+
+    <!-- Status chips and banners -->
+    <string name="status_live">مباشر</string>
+    <string name="status_paused_manual">متوقف مؤقتًا</string>
+    <string name="status_paused_auto">متوقف تلقائيًا</string>
+    <string name="status_paused_settings">متوقف في الإعدادات</string>
+    <string name="status_paused_background">متوقف في الخلفية</string>
+    <string name="status_paused_permission">إذن الميكروفون مطلوب</string>
+    <string name="status_starting_title">جارٍ تشغيل الميكروفون…</string>
+    <string name="status_starting_body">يتم تجهيز قياس الصوت المباشر على هذا الجهاز.</string>
+    <string name="status_retrying_title">جارٍ إعادة الاتصال بالميكروفون…</string>
+    <string name="status_retrying_body">المحاولة %1$s من %2$s</string>
+
+    <!-- Error states -->
+    <string name="error_title">الميكروفون غير متاح</string>
+    <string name="error_init_failed">تعذّر تشغيل الميكروفون. تأكّد من عدم استخدامه بواسطة تطبيق آخر ثم أعد المحاولة.</string>
+    <string name="error_read_failed">توقّف التقاط الصوت بشكل غير متوقع. اضغط على إعادة المحاولة لاستئناف القياس.</string>
+    <string name="error_interrupted">تمّت مقاطعة الوصول إلى الميكروفون من قبل النظام. اضغط على إعادة المحاولة لاستئناف القياس.</string>
+    <string name="error_permission_revoked">تم إلغاء إذن الميكروفون. امنح الإذن لمتابعة القياس.</string>
+    <string name="action_retry">إعادة المحاولة</string>
+
+    <!-- Permission states -->
+    <string name="permission_denied_title">الوصول إلى الميكروفون مطلوب</string>
+    <string name="permission_denied_body">يقيس التطبيق مستوى الصوت المحيط بشكل مباشر. تتم معالجة الصوت محليًا على جهازك فقط ولا يتم تسجيله أو رفعه أبدًا.</string>
+    <string name="action_grant_permission">منح الإذن</string>
+    <string name="permission_permanent_title">فعّل الميكروفون من الإعدادات</string>
+    <string name="permission_permanent_body">تم إيقاف إذن الميكروفون لهذا التطبيق. افتح إعدادات التطبيق للسماح بالوصول واستئناف القياس المباشر. الصوت لا يغادر جهازك أبدًا.</string>
+    <string name="action_open_app_settings">فتح إعدادات التطبيق</string>
+
+    <!-- Bottom floating toolbar actions & accessibility -->
+    <string name="action_pause">إيقاف</string>
+    <string name="action_resume">استئناف</string>
+    <string name="action_reset">تصفير</string>
+    <string name="action_settings">الإعدادات</string>
+    <string name="cd_pause">إيقاف القياس مؤقتًا</string>
+    <string name="cd_resume">استئناف القياس</string>
+    <string name="cd_reset">تصفير قراءات الجلسة والمؤقت</string>
+    <string name="cd_settings">فتح الإعدادات</string>
+    <string name="cd_gauge">مقياس مستوى الصوت يعرض %1$s</string>
+    <string name="cd_gauge_empty">مقياس مستوى الصوت بانتظار القراءة</string>
+    <string name="cd_graph">رسم بياني لمستوى الصوت خلال %1$s ثانية</string>
+    <string name="cd_peak_hold">تثبيت الذروة %1$s</string>
+    <string name="cd_stat_reading">%1$s %2$s</string>
+    <string name="cd_session_timer">الوقت النشط للجلسة %1$s</string>
+    <string name="cd_permission_badge">أيقونة الميكروفون</string>
+    <string name="cd_error_badge">أيقونة خطأ الميكروفون</string>
+    <string name="state_paused">متوقف</string>
+    <string name="state_measuring">جارٍ القياس</string>
+</resources>

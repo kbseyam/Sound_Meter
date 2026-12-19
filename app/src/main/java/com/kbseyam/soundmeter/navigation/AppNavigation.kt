@@ -83,6 +83,7 @@ fun AppNavigation(
                     onTogglePause = meterViewModel::toggleManualPause,
                     onReset = meterViewModel::resetSession,
                     onRetry = meterViewModel::retryCapture,
+                    onPermissionStateChanged = meterViewModel::onPermissionStateChanged,
                     onOpenSettings = dropUnlessResumed {
                         if (backStack.lastOrNull() != SettingsRoute) {
                             backStack.add(SettingsRoute)

@@ -1,0 +1,730 @@
+package com.kbseyam.soundmeter.feature.meter.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.kbseyam.soundmeter.R
+import com.kbseyam.soundmeter.core.audio.AudioConstants
+import com.kbseyam.soundmeter.core.audio.MeterSnapshot
+import com.kbseyam.soundmeter.core.ui.theme.SoundLevelBand
+import com.kbseyam.soundmeter.core.ui.theme.SoundMeterReadoutTextStyles
+import com.kbseyam.soundmeter.core.ui.theme.SoundMeterTheme
+import com.kbseyam.soundmeter.core.ui.theme.withTabularFigures
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+
+private const val GAUGE_START_ANGLE_DEG = 150f
+private const val GAUGE_SWEEP_ANGLE_DEG = 240f
+private const val GAUGE_BAND_GAP_DEG = 2f
+private const val MIN_DB = AudioConstants.MIN_DISPLAY_DB
+private const val MAX_DB = AudioConstants.MAX_DISPLAY_DB
+private const val DB_SPAN = MAX_DB - MIN_DB
+private val GRAPH_GRID_LEVELS_DB = intArrayOf(120, 90, 60, 30, 0)
+private const val DEG_TO_RAD = (PI / 180.0).toFloat()
+
+/**
+ * Holds the latest [MeterSnapshot] in a [State] instance WITHOUT reading `.value` in Composition.
+ *
+ * Leaf Canvas drawing blocks read `state.value` inside `onDrawBehind` so high-frequency ~20 Hz
+ * emissions invalidate only the Draw phase without recomposing parent screens.
+ */
+@Composable
+internal fun rememberSnapshotState(snapshotFlow: StateFlow<MeterSnapshot>): State<MeterSnapshot> {
+    val state = remember(snapshotFlow) { mutableStateOf(snapshotFlow.value) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(snapshotFlow, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            snapshotFlow.collect { latest ->
+                state.value = latest
+            }
+        }
+    }
+    return state
+}
+
+private data class FormattedLiveReading(
+    val valueText: String,
+    val accessibleDbText: String?,
+    val band: SoundLevelBand?,
+)
+
+private data class FormattedPeakReading(
+    val peakText: String,
+    val band: SoundLevelBand?,
+)
+
+/**
+ * Physically LTR open 240° sound-level sweep gauge with:
+ * - Three subtle semantic background bands (quiet / moderate / loud).
+ * - Direct, non-overshooting active arc tracking true Fast/Slow response.
+ * - Peak Hold radial tick marker on the fast path.
+ * - Centered leaf readouts (`LiveDbReadout` + `PeakHoldBadge`) isolated from Canvas ticks.
+ */
+@Composable
+internal fun SoundLevelGauge(
+    snapshot: StateFlow<MeterSnapshot>,
+    showDecimal: Boolean,
+    formatter: MeterFormatter,
+    isDimmed: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val snapshotState = rememberSnapshotState(snapshot)
+    val soundColors = SoundMeterTheme.soundLevelColors
+    val trackAlpha = if (isDimmed) 0.14f else 0.22f
+    val activeAlpha = if (isDimmed) 0.45f else 1f
+    val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDimmed) 0.18f else 0.34f)
+    val majorTickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDimmed) 0.28f else 0.56f)
+    val haloSurfaceColor = MaterialTheme.colorScheme.surface
+
+    val quietBandSweep = ((SoundLevelBand.QUIET_UPPER_BOUND_DB - MIN_DB) / DB_SPAN) * GAUGE_SWEEP_ANGLE_DEG
+    val moderateBandSweep =
+        ((SoundLevelBand.MODERATE_UPPER_BOUND_DB - SoundLevelBand.QUIET_UPPER_BOUND_DB) / DB_SPAN) * GAUGE_SWEEP_ANGLE_DEG
+    val loudBandSweep =
+        ((MAX_DB - SoundLevelBand.MODERATE_UPPER_BOUND_DB) / DB_SPAN) * GAUGE_SWEEP_ANGLE_DEG
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(
+            modifier = modifier
+                .aspectRatio(1.06f)
+                .drawWithCache {
+                    val strokeWidth = (min(size.width, size.height) * 0.088f).coerceAtLeast(10.dp.toPx())
+                    val outerPadding = strokeWidth * 0.72f
+                    val diameter = (min(size.width, size.height) - outerPadding * 2f).coerceAtLeast(1f)
+                    val radius = diameter / 2f
+                    val centerX = size.width / 2f
+                    val centerY = size.height * 0.53f
+                    val arcTopLeft = Offset(centerX - radius, centerY - radius)
+                    val arcSize = Size(diameter, diameter)
+
+                    val trackStroke = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                    val activeStroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                    val minorTickStroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                    val majorTickStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                    val peakTickStroke = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+
+                    val quietStart = GAUGE_START_ANGLE_DEG
+                    val quietSweep = quietBandSweep - GAUGE_BAND_GAP_DEG * 0.5f
+                    val moderateStart = GAUGE_START_ANGLE_DEG + quietBandSweep + GAUGE_BAND_GAP_DEG * 0.5f
+                    val moderateSweep = moderateBandSweep - GAUGE_BAND_GAP_DEG
+                    val loudStart = GAUGE_START_ANGLE_DEG + quietBandSweep + moderateBandSweep + GAUGE_BAND_GAP_DEG * 0.5f
+                    val loudSweep = loudBandSweep - GAUGE_BAND_GAP_DEG * 0.5f
+
+                    val quietTrack = soundColors.quiet.copy(alpha = trackAlpha)
+                    val moderateTrack = soundColors.moderate.copy(alpha = trackAlpha)
+                    val loudTrack = soundColors.loud.copy(alpha = trackAlpha)
+
+                    // Precompute tick endpoints once per size change (zero allocations in onDraw).
+                    val tickOuterRadius = radius - strokeWidth * 0.72f
+                    val minorTickInnerRadius = tickOuterRadius - strokeWidth * 0.28f
+                    val majorTickInnerRadius = tickOuterRadius - strokeWidth * 0.50f
+                    val tickCount = 13 // 0, 10, ..., 120 dB
+                    val tickStartX = FloatArray(tickCount)
+                    val tickStartY = FloatArray(tickCount)
+                    val tickEndX = FloatArray(tickCount)
+                    val tickEndY = FloatArray(tickCount)
+                    val tickIsMajor = BooleanArray(tickCount)
+                    for (i in 0 until tickCount) {
+                        val db = i * 10f
+                        val fraction = (db - MIN_DB) / DB_SPAN
+                        val angleRad = (GAUGE_START_ANGLE_DEG + fraction * GAUGE_SWEEP_ANGLE_DEG) * DEG_TO_RAD
+                        val cosA = cos(angleRad)
+                        val sinA = sin(angleRad)
+                        val major = i % 3 == 0
+                        val innerR = if (major) majorTickInnerRadius else minorTickInnerRadius
+                        tickIsMajor[i] = major
+                        tickStartX[i] = centerX + innerR * cosA
+                        tickStartY[i] = centerY + innerR * sinA
+                        tickEndX[i] = centerX + tickOuterRadius * cosA
+                        tickEndY[i] = centerY + tickOuterRadius * sinA
+                    }
+
+                    val dotOuterRadius = strokeWidth * 0.56f
+                    val dotInnerRadius = strokeWidth * 0.26f
+                    val peakInnerRadius = radius - strokeWidth * 0.66f
+                    val peakOuterRadius = radius + strokeWidth * 0.66f
+
+                    onDrawBehind {
+                        // Subtle 3-band semantic track.
+                        drawArc(
+                            color = quietTrack,
+                            startAngle = quietStart,
+                            sweepAngle = quietSweep,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = trackStroke,
+                        )
+                        drawArc(
+                            color = moderateTrack,
+                            startAngle = moderateStart,
+                            sweepAngle = moderateSweep,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = trackStroke,
+                        )
+                        drawArc(
+                            color = loudTrack,
+                            startAngle = loudStart,
+                            sweepAngle = loudSweep,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = trackStroke,
+                        )
+
+                        // Radial scale ticks inside the arc.
+                        for (i in 0 until tickCount) {
+                            val major = tickIsMajor[i]
+                            drawLine(
+                                color = if (major) majorTickColor else tickColor,
+                                start = Offset(tickStartX[i], tickStartY[i]),
+                                end = Offset(tickEndX[i], tickEndY[i]),
+                                strokeWidth = if (major) majorTickStroke.width else minorTickStroke.width,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+
+                        // Read fast-path snapshot strictly in Draw phase (no overshoot, no recomposition).
+                        val snap = snapshotState.value
+                        val currentDb = snap.currentDb
+                        if (currentDb.isFinite()) {
+                            val clamped = currentDb.coerceIn(MIN_DB, MAX_DB)
+                            val fraction = (clamped - MIN_DB) / DB_SPAN
+                            val sweep = fraction * GAUGE_SWEEP_ANGLE_DEG
+                            val color = soundColors.colorForDb(clamped).copy(alpha = activeAlpha)
+
+                            drawArc(
+                                color = color,
+                                startAngle = GAUGE_START_ANGLE_DEG,
+                                sweepAngle = sweep.coerceAtLeast(1.5f),
+                                useCenter = false,
+                                topLeft = arcTopLeft,
+                                size = arcSize,
+                                style = activeStroke,
+                            )
+
+                            val tipRad = (GAUGE_START_ANGLE_DEG + sweep) * DEG_TO_RAD
+                            val tipCenter = Offset(
+                                x = centerX + radius * cos(tipRad),
+                                y = centerY + radius * sin(tipRad),
+                            )
+                            drawCircle(
+                                color = haloSurfaceColor,
+                                radius = dotOuterRadius,
+                                center = tipCenter,
+                            )
+                            drawCircle(
+                                color = color,
+                                radius = dotInnerRadius,
+                                center = tipCenter,
+                            )
+                        }
+
+                        // Peak Hold radial tick marker.
+                        val peakDb = snap.peakHoldDb
+                        if (peakDb.isFinite()) {
+                            val clampedPeak = peakDb.coerceIn(MIN_DB, MAX_DB)
+                            val peakFraction = (clampedPeak - MIN_DB) / DB_SPAN
+                            val peakRad = (GAUGE_START_ANGLE_DEG + peakFraction * GAUGE_SWEEP_ANGLE_DEG) * DEG_TO_RAD
+                            val cosP = cos(peakRad)
+                            val sinP = sin(peakRad)
+                            val peakColor = soundColors.colorForDb(clampedPeak).copy(alpha = activeAlpha)
+                            drawLine(
+                                color = haloSurfaceColor,
+                                start = Offset(centerX + peakInnerRadius * cosP, centerY + peakInnerRadius * sinP),
+                                end = Offset(centerX + peakOuterRadius * cosP, centerY + peakOuterRadius * sinP),
+                                strokeWidth = peakTickStroke.width + 3.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = peakColor,
+                                start = Offset(centerX + peakInnerRadius * cosP, centerY + peakInnerRadius * sinP),
+                                end = Offset(centerX + peakOuterRadius * cosP, centerY + peakOuterRadius * sinP),
+                                strokeWidth = peakTickStroke.width,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier.padding(top = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LiveDbReadout(
+                    snapshot = snapshot,
+                    showDecimal = showDecimal,
+                    formatter = formatter,
+                    isDimmed = isDimmed,
+                )
+                PeakHoldChip(
+                    snapshot = snapshot,
+                    showDecimal = showDecimal,
+                    formatter = formatter,
+                    isDimmed = isDimmed,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Tiny leaf composable displaying the live dB readout (`64` or `64.2 dB`).
+ *
+ * Collects a mapped, `distinctUntilChanged()` projection of the fast-path snapshot so
+ * it only recomposes when the displayed text or semantic band actually changes.
+ */
+@Composable
+private fun LiveDbReadout(
+    snapshot: StateFlow<MeterSnapshot>,
+    showDecimal: Boolean,
+    formatter: MeterFormatter,
+    isDimmed: Boolean,
+) {
+    val unit = stringResource(R.string.unit_db)
+    val placeholder = stringResource(R.string.value_placeholder)
+    val readingFlow = remember(snapshot, showDecimal, formatter, unit, placeholder) {
+        snapshot
+            .map { snap ->
+                val db = snap.currentDb
+                if (db.isFinite()) {
+                    val clamped = db.coerceIn(MIN_DB, MAX_DB)
+                    FormattedLiveReading(
+                        valueText = isolateLtr(formatter.formatDbValue(clamped, showDecimal, placeholder)),
+                        accessibleDbText = formatter.formatDbWithUnit(clamped, showDecimal, unit, placeholder),
+                        band = SoundLevelBand.fromDecibels(clamped),
+                    )
+                } else {
+                    FormattedLiveReading(
+                        valueText = placeholder,
+                        accessibleDbText = null,
+                        band = null,
+                    )
+                }
+            }
+            .distinctUntilChanged()
+    }
+    val initial = remember(snapshot, showDecimal, formatter, unit, placeholder) {
+        val db = snapshot.value.currentDb
+        if (db.isFinite()) {
+            val clamped = db.coerceIn(MIN_DB, MAX_DB)
+            FormattedLiveReading(
+                valueText = isolateLtr(formatter.formatDbValue(clamped, showDecimal, placeholder)),
+                accessibleDbText = formatter.formatDbWithUnit(clamped, showDecimal, unit, placeholder),
+                band = SoundLevelBand.fromDecibels(clamped),
+            )
+        } else {
+            FormattedLiveReading(
+                valueText = placeholder,
+                accessibleDbText = null,
+                band = null,
+            )
+        }
+    }
+    val reading by readingFlow.collectAsStateWithLifecycle(initialValue = initial)
+
+    val soundColors = SoundMeterTheme.soundLevelColors
+    val readoutColor = reading.band
+        ?.let { soundColors.colorFor(it) }
+        ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val appliedColor = if (isDimmed) readoutColor.copy(alpha = 0.55f) else readoutColor
+
+    val accessibleDescription = reading.accessibleDbText?.let {
+        stringResource(R.string.cd_gauge, it)
+    } ?: stringResource(R.string.cd_gauge_empty)
+
+    Row(
+        modifier = Modifier.clearAndSetSemantics {
+            contentDescription = accessibleDescription
+        },
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = reading.valueText,
+            style = SoundMeterReadoutTextStyles.liveDbReadout,
+            color = appliedColor,
+            maxLines = 1,
+        )
+        Text(
+            text = unit,
+            style = SoundMeterReadoutTextStyles.liveDbUnit,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDimmed) 0.5f else 0.85f),
+            maxLines = 1,
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+    }
+}
+
+/**
+ * Tiny leaf pill displaying the Peak Hold value on the fast path.
+ */
+@Composable
+private fun PeakHoldChip(
+    snapshot: StateFlow<MeterSnapshot>,
+    showDecimal: Boolean,
+    formatter: MeterFormatter,
+    isDimmed: Boolean,
+) {
+    val unit = stringResource(R.string.unit_db)
+    val placeholder = stringResource(R.string.value_placeholder)
+    val peakLabel = stringResource(R.string.stat_peak_hold)
+    val peakFlow = remember(snapshot, showDecimal, formatter, unit, placeholder) {
+        snapshot
+            .map { snap ->
+                val peak = snap.peakHoldDb
+                if (peak.isFinite()) {
+                    val clamped = peak.coerceIn(MIN_DB, MAX_DB)
+                    FormattedPeakReading(
+                        peakText = formatter.formatDbWithUnit(clamped, showDecimal, unit, placeholder),
+                        band = SoundLevelBand.fromDecibels(clamped),
+                    )
+                } else {
+                    FormattedPeakReading(
+                        peakText = placeholder,
+                        band = null,
+                    )
+                }
+            }
+            .distinctUntilChanged()
+    }
+    val initial = remember(snapshot, showDecimal, formatter, unit, placeholder) {
+        val peak = snapshot.value.peakHoldDb
+        if (peak.isFinite()) {
+            val clamped = peak.coerceIn(MIN_DB, MAX_DB)
+            FormattedPeakReading(
+                peakText = formatter.formatDbWithUnit(clamped, showDecimal, unit, placeholder),
+                band = SoundLevelBand.fromDecibels(clamped),
+            )
+        } else {
+            FormattedPeakReading(
+                peakText = placeholder,
+                band = null,
+            )
+        }
+    }
+    val peak by peakFlow.collectAsStateWithLifecycle(initialValue = initial)
+
+    val soundColors = SoundMeterTheme.soundLevelColors
+    val containerColor = peak.band
+        ?.let { soundColors.containerColorFor(it) }
+        ?: MaterialTheme.colorScheme.surfaceContainerHighest
+    val contentColor = peak.band
+        ?.let { soundColors.onContainerColorFor(it) }
+        ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val peakContentDescription = stringResource(R.string.cd_peak_hold, peak.peakText)
+
+    Surface(
+        shape = MaterialTheme.shapes.full,
+        color = containerColor.copy(alpha = if (isDimmed) 0.55f else 1f),
+        modifier = Modifier.clearAndSetSemantics {
+            contentDescription = peakContentDescription
+        },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = peakLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor.copy(alpha = 0.85f),
+            )
+            Text(
+                text = peak.peakText,
+                style = SoundMeterReadoutTextStyles.peakHoldValue,
+                color = contentColor,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * Physically LTR time-series level history graph with:
+ * - Fixed 0..120 dB Y-axis and subtle horizontal gridlines at 0 / 30 / 60 / 90 / 120 dB.
+ * - Vertical semantic gradient stroke + translucent filled area under the curve.
+ * - Crisp visual breaks wherever [Float.NaN] gap sentinel markers appear.
+ * - Pre-allocated reusable [Path] objects via `drawWithCache` + `rewind()` (zero allocations in draw).
+ */
+@Composable
+internal fun SoundLevelGraphCard(
+    snapshot: StateFlow<MeterSnapshot>,
+    graphDurationSeconds: Int,
+    formatter: MeterFormatter,
+    isDimmed: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val graphTitle = stringResource(R.string.graph_title)
+    val durationBadge = stringResource(R.string.graph_duration_badge, isolateLtr(formatter.formatInt(graphDurationSeconds)))
+    val graphDescription = stringResource(R.string.cd_graph, formatter.formatInt(graphDurationSeconds))
+
+    val snapshotState = rememberSnapshotState(snapshot)
+    val soundColors = SoundMeterTheme.soundLevelColors
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val axisLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val axisLabelStyle = MaterialTheme.typography.labelSmall.withTabularFigures()
+    val lineAlpha = if (isDimmed) 0.45f else 1f
+    val fillAlpha = if (isDimmed) 0.10f else 0.24f
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = graphTitle,
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Surface(
+                    shape = MaterialTheme.shapes.full,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text(
+                        text = durationBadge,
+                        style = MaterialTheme.typography.labelSmall.withTabularFigures(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            // Force physical LTR for the chart body & Y-axis labels so time always flows left-to-right.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clearAndSetSemantics {
+                            contentDescription = graphDescription
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(28.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        for (level in GRAPH_GRID_LEVELS_DB) {
+                            Text(
+                                text = isolateLtr(formatter.formatInt(level)),
+                                style = axisLabelStyle,
+                                color = axisLabelColor,
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .weight(1f)
+                            .drawWithCache {
+                                val linePath = Path()
+                                val fillPath = Path()
+                                val strokeStyle = Stroke(
+                                    width = 2.25.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round,
+                                )
+                                val gridStrokeWidth = 1.dp.toPx()
+                                val dashEffect = PathEffect.dashPathEffect(
+                                    intervals = floatArrayOf(4.dp.toPx(), 4.dp.toPx()),
+                                    phase = 0f,
+                                )
+                                val dotRadius = 2.dp.toPx()
+                                val verticalPadding = 4.dp.toPx()
+                                val plotHeight = (size.height - verticalPadding * 2f).coerceAtLeast(1f)
+                                val baselineY = verticalPadding + plotHeight
+
+                                val quietColor = soundColors.quiet
+                                val moderateColor = soundColors.moderate
+                                val loudColor = soundColors.loud
+
+                                val lineBrush = Brush.verticalGradient(
+                                    0.0f to loudColor.copy(alpha = lineAlpha),
+                                    0.29f to loudColor.copy(alpha = lineAlpha),
+                                    0.32f to moderateColor.copy(alpha = lineAlpha),
+                                    0.50f to moderateColor.copy(alpha = lineAlpha),
+                                    0.54f to quietColor.copy(alpha = lineAlpha),
+                                    1.0f to quietColor.copy(alpha = lineAlpha),
+                                    startY = verticalPadding,
+                                    endY = baselineY,
+                                )
+
+                                val fillBrush = Brush.verticalGradient(
+                                    0.0f to loudColor.copy(alpha = fillAlpha),
+                                    0.29f to moderateColor.copy(alpha = fillAlpha * 0.8f),
+                                    0.52f to quietColor.copy(alpha = fillAlpha * 0.65f),
+                                    1.0f to Color.Transparent,
+                                    startY = verticalPadding,
+                                    endY = baselineY,
+                                )
+
+                                val gridY = FloatArray(GRAPH_GRID_LEVELS_DB.size) { idx ->
+                                    val fraction = (GRAPH_GRID_LEVELS_DB[idx] - MIN_DB) / DB_SPAN
+                                    baselineY - fraction * plotHeight
+                                }
+
+                                onDrawBehind {
+                                    // Horizontal gridlines (0, 30, 60, 90, 120 dB).
+                                    for (i in gridY.indices) {
+                                        val y = gridY[i]
+                                        val isBaseline = i == gridY.lastIndex
+                                        drawLine(
+                                            color = gridColor,
+                                            start = Offset(0f, y),
+                                            end = Offset(size.width, y),
+                                            strokeWidth = gridStrokeWidth,
+                                            pathEffect = if (isBaseline) null else dashEffect,
+                                        )
+                                    }
+
+                                    val snap = snapshotState.value
+                                    val samples = snap.graphSamples
+                                    if (samples.isEmpty()) return@onDrawBehind
+
+                                    val capacity = snap.graphCapacity.coerceAtLeast(samples.size).coerceAtLeast(2)
+                                    val stepX = size.width / (capacity - 1).toFloat()
+                                    val startIndex = capacity - samples.size
+
+                                    linePath.rewind()
+                                    fillPath.rewind()
+
+                                    var inSegment = false
+                                    var segmentStartX = 0f
+                                    var segmentPoints = 0
+                                    var lastX = 0f
+                                    var lastY = 0f
+                                    var lastDb = 0f
+
+                                    for (i in samples.indices) {
+                                        val value = samples[i]
+                                        val x = (startIndex + i) * stepX
+                                        if (value.isFinite()) {
+                                            val clamped = value.coerceIn(MIN_DB, MAX_DB)
+                                            val y = baselineY - ((clamped - MIN_DB) / DB_SPAN) * plotHeight
+                                            if (!inSegment) {
+                                                linePath.moveTo(x, y)
+                                                fillPath.moveTo(x, baselineY)
+                                                fillPath.lineTo(x, y)
+                                                segmentStartX = x
+                                                segmentPoints = 1
+                                                inSegment = true
+                                            } else {
+                                                linePath.lineTo(x, y)
+                                                fillPath.lineTo(x, y)
+                                                segmentPoints++
+                                            }
+                                            lastX = x
+                                            lastY = y
+                                            lastDb = clamped
+                                        } else if (inSegment) {
+                                            if (segmentPoints == 1) {
+                                                drawCircle(
+                                                    color = soundColors.colorForDb(lastDb).copy(alpha = lineAlpha),
+                                                    radius = dotRadius,
+                                                    center = Offset(lastX, lastY),
+                                                )
+                                            } else {
+                                                fillPath.lineTo(lastX, baselineY)
+                                                fillPath.lineTo(segmentStartX, baselineY)
+                                                fillPath.close()
+                                            }
+                                            inSegment = false
+                                            segmentPoints = 0
+                                        }
+                                    }
+
+                                    if (inSegment) {
+                                        if (segmentPoints == 1) {
+                                            drawCircle(
+                                                color = soundColors.colorForDb(lastDb).copy(alpha = lineAlpha),
+                                                radius = dotRadius,
+                                                center = Offset(lastX, lastY),
+                                            )
+                                        } else {
+                                            fillPath.lineTo(lastX, baselineY)
+                                            fillPath.lineTo(segmentStartX, baselineY)
+                                            fillPath.close()
+                                        }
+                                    }
+
+                                    drawPath(path = fillPath, brush = fillBrush)
+                                    drawPath(path = linePath, brush = lineBrush, style = strokeStyle)
+                                }
+                            },
+                    )
+                }
+            }
+        }
+    }
+}
