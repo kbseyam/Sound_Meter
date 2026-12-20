@@ -57,8 +57,9 @@ class DefaultSessionCoordinatorTest {
             frequencyHz: Double = 1_000.0,
         ) {
             val count = (sampleRateHz * durationSec).roundToInt()
+            // Shift by 1 sample so sample[0] is non-zero (avoids sin(0) triggering HAL-zero warmup skip).
             val pcm = ShortArray(count) { i ->
-                val s = amplitude * sin(2.0 * PI * frequencyHz * i / sampleRateHz)
+                val s = amplitude * sin(2.0 * PI * frequencyHz * (i + 1) / sampleRateHz)
                 (s * 32767.0).roundToInt()
                     .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                     .toShort()

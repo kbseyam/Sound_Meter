@@ -61,14 +61,15 @@ class SoundLevelAnalyzerTest {
     }
 
     @Test
-    fun silenceReadsZeroDbFloor() {
+    fun silenceReadsZeroDbFloorAfterWarmupCap() {
         val rate = 48_000
         val analyzer = SoundLevelAnalyzer(rate, AudioResponseMode.FAST)
         val silence = ShortArray(rate)
         val readings = mutableListOf<Float>()
         analyzer.processPcm(silence, silence.size) { readings.add(it) }
 
-        assertEquals(AudioConstants.SNAPSHOT_RATE_HZ, readings.size)
+        val skippedWindows = (AudioConstants.WARMUP_MAX_SKIP_MS / AudioConstants.SNAPSHOT_INTERVAL_MS).toInt()
+        assertEquals(AudioConstants.SNAPSHOT_RATE_HZ - skippedWindows, readings.size)
         assertTrue(readings.all { it == 0f })
         assertEquals(0f, analyzer.currentRawLeqDb(), 0.001f)
     }
@@ -90,7 +91,12 @@ class SoundLevelAnalyzerTest {
         val fast = SoundLevelAnalyzer(rate, AudioResponseMode.FAST)
         val slow = SoundLevelAnalyzer(rate, AudioResponseMode.SLOW)
 
-        // 200 ms burst of 1 kHz sine from silence.
+        // Establish active silence first so warmup/seeding completes before the step burst.
+        val silence = ShortArray(rate)
+        fast.processPcm(silence, silence.size) {}
+        slow.processPcm(silence, silence.size) {}
+
+        // 200 ms burst of 1 kHz sine from active silence.
         val burst = generateSine(rate, 1_000.0, 0.2, 0.5)
         var fastReading = Float.NaN
         var slowReading = Float.NaN
@@ -107,7 +113,9 @@ class SoundLevelAnalyzerTest {
     fun irregularChunkSizesEmitExact20HzCadence() {
         val rate = 48_000
         val analyzer = SoundLevelAnalyzer(rate, AudioResponseMode.FAST)
-        val total = generateSine(rate, 1_000.0, 1.0, 0.25)
+        // Start slightly past the zero crossing so sample[0] is non-zero and not skipped as HAL silence.
+        val raw = generateSine(rate, 1_000.0, 1.0, 0.25)
+        val total = ShortArray(raw.size) { i -> raw[(i + 1) % raw.size] }
 
         var emittedCount = 0
         var offset = 0
@@ -140,6 +148,32 @@ class SoundLevelAnalyzerTest {
         analyzer.resetAll()
         assertFalse(analyzer.currentRawLeqDb().isFinite())
         assertFalse(analyzer.latestRawDb().isFinite())
+    }
+
+    @Test
+    fun leadingHalZerosAfterResumeAreSkippedAndDoNotDropLevelOrLeq() {
+        val rate = 48_000
+        val analyzer = SoundLevelAnalyzer(rate, AudioResponseMode.SLOW)
+        val tone = generateSine(rate, 1_000.0, 0.5, 0.5)
+        analyzer.processPcm(tone, tone.size) {}
+        val leqBeforeResume = analyzer.currentRawLeqDb()
+
+        // Simulate pause/resume where HAL emits 120 ms of digital zeros before real audio.
+        analyzer.resetFilterState()
+        val halZeros = ShortArray((rate * 0.12).roundToInt())
+        val resumeTone = generateSine(rate, 1_000.0, 0.2, 0.5)
+        val readings = mutableListOf<Float>()
+
+        analyzer.processPcm(halZeros, halZeros.size) { readings.add(it) }
+        assertTrue("Leading HAL zero buffer must not emit 0 dB readings", readings.isEmpty())
+
+        analyzer.processPcm(resumeTone, resumeTone.size) { readings.add(it) }
+        assertTrue("Expected readings once real audio arrives", readings.isNotEmpty())
+        assertTrue(
+            "First reading after resume in SLOW mode should be seeded near 85 dB, was ${readings.first()}",
+            readings.first() in 82f..88f,
+        )
+        assertEquals(leqBeforeResume, analyzer.currentRawLeqDb(), 0.5f)
     }
 
     private fun generateSine(

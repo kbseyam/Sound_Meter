@@ -51,6 +51,16 @@ class SoundLevelAnalyzer(
     private var oneMinusAlpha: Double = 0.0
     private var smoothedEnergy: Double = 0.0
 
+    // Warmup state: skip leading all-zero HAL buffers (up to WARMUP_MAX_SKIP_MS) and seed
+    // the exponential smoother from the first active 50 ms window so start/resume never
+    // dips to 0 dB or drags Min/Leq down.
+    private var warmupMaxSkipSamples: Int = 0
+    private var warmupSkippedSamples: Int = 0
+    private var awaitingFirstNonZeroSample: Boolean = true
+    private var needsEnergySeed: Boolean = true
+    private var firstWindowEnergySum: Double = 0.0
+    private var firstWindowSampleCount: Int = 0
+
     // Emission cadence accumulator
     private var samplesPerEmission: Int = 1
     private var samplesSinceEmission: Int = 0
@@ -64,6 +74,7 @@ class SoundLevelAnalyzer(
 
     init {
         configureCoefficients(initialSampleRateHz, initialResponseMode)
+        resetFilterState()
     }
 
     /**
@@ -136,6 +147,11 @@ class SoundLevelAnalyzer(
         b3.reset()
         smoothedEnergy = 0.0
         samplesSinceEmission = 0
+        warmupSkippedSamples = 0
+        awaitingFirstNonZeroSample = true
+        needsEnergySeed = true
+        firstWindowEnergySum = 0.0
+        firstWindowSampleCount = 0
     }
 
     /**
@@ -169,6 +185,14 @@ class SoundLevelAnalyzer(
 
     @PublishedApi
     internal fun processSingleSample(sample: Short): Float {
+        if (awaitingFirstNonZeroSample) {
+            if (sample == 0.toShort() && warmupSkippedSamples < warmupMaxSkipSamples) {
+                warmupSkippedSamples += 1
+                return Float.NaN
+            }
+            awaitingFirstNonZeroSample = false
+        }
+
         val x = sample.toDouble() * PCM_16BIT_SCALE
 
         // 1. DC blocker
@@ -184,8 +208,13 @@ class SoundLevelAnalyzer(
         // 3. Squared pressure (acoustic energy)
         val energy = weighted * weighted
 
-        // 4. Exponential time-weighting (Fast / Slow)
-        smoothedEnergy = alpha * smoothedEnergy + oneMinusAlpha * energy
+        // 4. Exponential time-weighting (Fast / Slow), seeded on the first active window
+        if (needsEnergySeed) {
+            firstWindowEnergySum += energy
+            firstWindowSampleCount += 1
+        } else {
+            smoothedEnergy = alpha * smoothedEnergy + oneMinusAlpha * energy
+        }
 
         // 5. Session Leq accumulator
         totalEnergySum += energy
@@ -195,6 +224,16 @@ class SoundLevelAnalyzer(
         samplesSinceEmission += 1
         if (samplesSinceEmission >= samplesPerEmission) {
             samplesSinceEmission -= samplesPerEmission
+            if (needsEnergySeed) {
+                smoothedEnergy = if (firstWindowSampleCount > 0) {
+                    firstWindowEnergySum / firstWindowSampleCount.toDouble()
+                } else {
+                    energy
+                }
+                needsEnergySeed = false
+                firstWindowEnergySum = 0.0
+                firstWindowSampleCount = 0
+            }
             val rawDb = energyToRawDb(smoothedEnergy)
             lastRawDb = rawDb
             return rawDb
@@ -206,6 +245,8 @@ class SoundLevelAnalyzer(
         sampleRateHz = rateHz
         dcCoeffR = exp(-2.0 * PI * AudioConstants.DC_BLOCKER_CUTOFF_HZ / rateHz.toDouble())
         samplesPerEmission = samplesPerEmissionFor(rateHz)
+        warmupMaxSkipSamples =
+            ((rateHz.toLong() * AudioConstants.WARMUP_MAX_SKIP_MS) / 1_000L).toInt().coerceAtLeast(0)
         updateTimeWeightingAlpha(rateHz, mode)
         appliedResponseMode = mode
 

@@ -34,6 +34,7 @@ object AudioConstants {
 
     const val PEAK_HOLD_DURATION_NANOS: Long = 3_000_000_000L
     const val RESUME_GAP_SLOTS: Int = 3
+    const val WARMUP_MAX_SKIP_MS: Long = 200L
 
     const val MAX_AUTO_RETRIES: Int = 2
     const val AUTO_RETRY_DELAY_MS: Long = 400L
