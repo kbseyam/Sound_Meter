@@ -2,8 +2,20 @@ package com.kbseyam.soundmeter.navigation
 
 import android.view.RoundedCorner
 import android.view.View
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.material3.HorizontalSharedAxisNavigationTransitions
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -19,6 +31,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,6 +61,10 @@ import kotlin.time.Duration.Companion.milliseconds
 
 private val FALLBACK_CORNER_RADIUS = 28.dp
 private val PREDICTIVE_BACK_SETTLE_DELAY = 350.milliseconds
+private const val SHARED_AXIS_SLIDE_FRACTION = 0.30f
+private const val SHARED_AXIS_FADE_OUT_MS = 90
+private const val SHARED_AXIS_FADE_IN_MS = 210
+private const val BACKWARD_TARGET_Z_INDEX = -10f
 
 /**
  * Top-level Navigation 3 graph for Sound Meter.
@@ -56,8 +73,11 @@ private val PREDICTIVE_BACK_SETTLE_DELAY = 350.milliseconds
  * - Uses Navigation 3's built-in state-hoisted Predictive Back APIs (`rememberSceneState`,
  *   `rememberNavigationEventState`, `NavigationBackHandler`) with a strict 1:1 handler binding
  *   and zero manual `NavigationEventDispatcher`.
- * - Uses Material 3 `1.6.0-alpha03` [HorizontalSharedAxisNavigationTransitions] for forward,
- *   backward, and live Predictive Back gesture transforms.
+ * - Uses a sequential horizontal shared-axis transition (`30%` physical X slide driven by
+ *   `MaterialTheme.motionScheme.defaultSpatialSpec()`, non-overlapping `90ms` fade-out then
+ *   `210ms` fade-in) over a solid `colorScheme.background` backdrop to eliminate ghosting and
+ *   surface flashes, while retaining Material 3 `1.6.0-alpha03`
+ *   [HorizontalSharedAxisNavigationTransitions.predictiveBackTransform] for live gesture drags.
  * - Clips both `MeterRoute` and `SettingsRoute` to physical display corner radii (API 31+
  *   [RoundedCorner], falling back to `28.dp` on square/emulator displays) inside `graphicsLayer`
  *   while a Predictive Back gesture is active and settling — avoiding sharp 90° corners with zero
@@ -82,6 +102,8 @@ fun AppNavigation(
     }
 
     val density = LocalDensity.current
+    val backgroundColor = MaterialTheme.colorScheme.background
+    val slideSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val scrimColor = HorizontalSharedAxisNavigationTransitions.scrimColor
     val deviceCornerShape = rememberDeviceCornerShape()
 
@@ -186,12 +208,12 @@ fun AppNavigation(
     NavDisplay(
         sceneState = sceneState,
         navigationEventState = navigationEventState,
-        modifier = modifier,
+        modifier = modifier.background(backgroundColor),
         transitionSpec = {
-            HorizontalSharedAxisNavigationTransitions.forwardTransform()
+            sharedAxisForwardTransform(slideSpec)
         },
         popTransitionSpec = {
-            HorizontalSharedAxisNavigationTransitions.backwardTransform()
+            sharedAxisBackwardTransform(slideSpec)
         },
         predictivePopTransformSpec = { backEvent ->
             HorizontalSharedAxisNavigationTransitions.predictiveBackTransform(
@@ -201,6 +223,67 @@ fun AppNavigation(
             )
         },
     )
+}
+
+/**
+ * Sequential horizontal shared-axis forward transition (physical right-to-left).
+ * Fades out the exiting destination completely before fading in the entering destination
+ * so the two screens never appear semi-transparent simultaneously.
+ */
+private fun sharedAxisForwardTransform(
+    slideSpec: FiniteAnimationSpec<IntOffset>,
+): ContentTransform {
+    val enter = slideInHorizontally(
+        animationSpec = slideSpec,
+        initialOffsetX = { width -> (width * SHARED_AXIS_SLIDE_FRACTION).toInt() },
+    ) + fadeIn(
+        animationSpec = tween(
+            durationMillis = SHARED_AXIS_FADE_IN_MS,
+            delayMillis = SHARED_AXIS_FADE_OUT_MS,
+            easing = LinearOutSlowInEasing,
+        ),
+    )
+    val exit = slideOutHorizontally(
+        animationSpec = slideSpec,
+        targetOffsetX = { width -> (-width * SHARED_AXIS_SLIDE_FRACTION).toInt() },
+    ) + fadeOut(
+        animationSpec = tween(
+            durationMillis = SHARED_AXIS_FADE_OUT_MS,
+            easing = FastOutLinearInEasing,
+        ),
+    )
+    return enter togetherWith exit
+}
+
+/**
+ * Sequential horizontal shared-axis backward transition (physical left-to-right).
+ * Matches [sharedAxisForwardTransform] in reverse with non-overlapping fades.
+ */
+private fun sharedAxisBackwardTransform(
+    slideSpec: FiniteAnimationSpec<IntOffset>,
+): ContentTransform {
+    val enter = slideInHorizontally(
+        animationSpec = slideSpec,
+        initialOffsetX = { width -> (-width * SHARED_AXIS_SLIDE_FRACTION).toInt() },
+    ) + fadeIn(
+        animationSpec = tween(
+            durationMillis = SHARED_AXIS_FADE_IN_MS,
+            delayMillis = SHARED_AXIS_FADE_OUT_MS,
+            easing = LinearOutSlowInEasing,
+        ),
+    )
+    val exit = slideOutHorizontally(
+        animationSpec = slideSpec,
+        targetOffsetX = { width -> (width * SHARED_AXIS_SLIDE_FRACTION).toInt() },
+    ) + fadeOut(
+        animationSpec = tween(
+            durationMillis = SHARED_AXIS_FADE_OUT_MS,
+            easing = FastOutLinearInEasing,
+        ),
+    )
+    return (enter togetherWith exit).apply {
+        targetContentZIndex = BACKWARD_TARGET_Z_INDEX
+    }
 }
 
 /**
