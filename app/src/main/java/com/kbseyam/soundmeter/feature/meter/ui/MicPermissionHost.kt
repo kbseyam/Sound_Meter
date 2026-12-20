@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -36,12 +37,15 @@ internal class MicPermissionActions(
 /**
  * Evaluates `RECORD_AUDIO` dynamically without caching grant state in memory.
  *
- * Uses [hasCompletedRequest] solely to distinguish an untouched initial launch
- * (`!shouldShowRequestPermissionRationale`) from permanent denial after a request.
+ * Uses [sawRationale] and [consecutiveSilentDenials] solely to distinguish:
+ * - an untouched initial launch or a single dismissed first-time dialog (`DENIED`)
+ * - from permanent denial after a rationale cycle or repeated non-rationale denials
+ *   (`PERMANENTLY_DENIED`).
  */
 internal fun evaluateMicPermissionState(
     context: Context,
-    hasCompletedRequest: Boolean,
+    sawRationale: Boolean,
+    consecutiveSilentDenials: Int,
 ): MicPermissionState {
     val granted = ContextCompat.checkSelfPermission(
         context,
@@ -49,16 +53,20 @@ internal fun evaluateMicPermissionState(
     ) == PackageManager.PERMISSION_GRANTED
     if (granted) return MicPermissionState.GRANTED
 
-    val activity = context.findActivity()
-    val shouldShowRationale = activity?.let {
-        ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.RECORD_AUDIO)
-    } ?: false
-
+    val shouldShowRationale = context.shouldShowMicRationale()
     return when {
         shouldShowRationale -> MicPermissionState.DENIED
-        hasCompletedRequest -> MicPermissionState.PERMANENTLY_DENIED
+        sawRationale || consecutiveSilentDenials >= 2 -> MicPermissionState.PERMANENTLY_DENIED
         else -> MicPermissionState.DENIED
     }
+}
+
+private fun Context.shouldShowMicRationale(): Boolean {
+    val activity = findActivity() ?: return false
+    return ActivityCompat.shouldShowRequestPermissionRationale(
+        activity,
+        Manifest.permission.RECORD_AUDIO,
+    )
 }
 
 /**
@@ -81,7 +89,11 @@ private fun openApplicationSettings(context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
-    runCatching { context.startActivity(intent) }
+    try {
+        context.startActivity(intent)
+    } catch (_: android.content.ActivityNotFoundException) {
+        // Ignore on devices/profiles without a Settings handler.
+    }
 }
 
 /**
@@ -107,32 +119,66 @@ internal fun rememberMicPermissionActions(
 
     val context = LocalContext.current
     val currentCallback by rememberUpdatedState(onPermissionStateChanged)
-    var hasCompletedRequest by rememberSaveable { mutableStateOf(false) }
+    var sawRationale by rememberSaveable { mutableStateOf(false) }
+    var consecutiveSilentDenials by rememberSaveable { mutableIntStateOf(0) }
 
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { isGranted ->
-        if (!isGranted) {
-            hasCompletedRequest = true
-        }
-        val state = if (isGranted) {
-            MicPermissionState.GRANTED
+        if (isGranted) {
+            sawRationale = false
+            consecutiveSilentDenials = 0
+            currentCallback(MicPermissionState.GRANTED)
         } else {
-            evaluateMicPermissionState(context, hasCompletedRequest = true)
+            val showingRationale = context.shouldShowMicRationale()
+            if (showingRationale) {
+                sawRationale = true
+            } else {
+                consecutiveSilentDenials += 1
+            }
+            currentCallback(
+                evaluateMicPermissionState(
+                    context = context,
+                    sawRationale = sawRationale,
+                    consecutiveSilentDenials = consecutiveSilentDenials,
+                ),
+            )
         }
-        currentCallback(state)
     }
 
     // Re-check freshly on initial composition's ON_RESUME and on every subsequent resume.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        currentCallback(evaluateMicPermissionState(context, hasCompletedRequest))
+        val freshState = evaluateMicPermissionState(
+            context = context,
+            sawRationale = sawRationale,
+            consecutiveSilentDenials = consecutiveSilentDenials,
+        )
+        when (freshState) {
+            MicPermissionState.GRANTED -> {
+                sawRationale = false
+                consecutiveSilentDenials = 0
+            }
+            MicPermissionState.DENIED -> {
+                if (context.shouldShowMicRationale()) {
+                    sawRationale = true
+                }
+            }
+            MicPermissionState.PERMANENTLY_DENIED -> Unit
+        }
+        currentCallback(freshState)
     }
 
     return remember(context, launcher) {
         MicPermissionActions(
             requestPermission = {
-                val freshState = evaluateMicPermissionState(context, hasCompletedRequest)
+                val freshState = evaluateMicPermissionState(
+                    context = context,
+                    sawRationale = sawRationale,
+                    consecutiveSilentDenials = consecutiveSilentDenials,
+                )
                 if (freshState == MicPermissionState.GRANTED) {
+                    sawRationale = false
+                    consecutiveSilentDenials = 0
                     currentCallback(MicPermissionState.GRANTED)
                 } else {
                     launcher.launch(Manifest.permission.RECORD_AUDIO)

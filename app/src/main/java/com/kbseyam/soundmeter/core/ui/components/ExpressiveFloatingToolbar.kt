@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarColors
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.FloatingToolbarScrollBehavior
@@ -60,6 +61,32 @@ fun ExpressiveFloatingToolbar(
         trailingContent = trailingContent,
         expandedShadowElevation = expandedShadowElevation,
         collapsedShadowElevation = collapsedShadowElevation,
+        content = content,
+    )
+}
+
+/**
+ * Thin wrapper isolating `@OptIn(ExperimentalMaterial3ExpressiveApi::class)` for the
+ * `ToggleButton` overload with a dedicated morphing [icon] slot.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ExpressiveIconToggleButton(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+    icon: @Composable () -> Unit,
+    content: @Composable RowScope.() -> Unit,
+) {
+    ToggleButton(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+        icon = icon,
+        contentPadding = contentPadding,
         content = content,
     )
 }

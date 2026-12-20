@@ -25,14 +25,13 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -41,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.kbseyam.soundmeter.R
 import com.kbseyam.soundmeter.core.audio.AudioErrorReason
@@ -59,6 +60,7 @@ import com.kbseyam.soundmeter.core.audio.MeterSnapshot
 import com.kbseyam.soundmeter.core.settings.GraphDuration
 import com.kbseyam.soundmeter.core.settings.ResponseMode
 import com.kbseyam.soundmeter.core.ui.components.ExpressiveFloatingToolbar
+import com.kbseyam.soundmeter.core.ui.components.ExpressiveIconToggleButton
 import com.kbseyam.soundmeter.core.ui.theme.SoundLevelBand
 import com.kbseyam.soundmeter.core.ui.theme.SoundMeterReadoutTextStyles
 import com.kbseyam.soundmeter.core.ui.theme.SoundMeterTheme
@@ -695,24 +697,27 @@ private fun StatCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
             )
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = numericText,
-                    style = SoundMeterReadoutTextStyles.statValue,
-                    color = valueColor.copy(alpha = if (isDimmed) 0.6f else 1f),
-                    maxLines = 1,
-                )
-                if (hasValue) {
+            // Keep numeric value and Latin `dB` unit ordered left-to-right even inside Arabic RTL.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
                     Text(
-                        text = unit,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDimmed) 0.5f else 0.8f),
+                        text = numericText,
+                        style = SoundMeterReadoutTextStyles.statValue,
+                        color = valueColor.copy(alpha = if (isDimmed) 0.6f else 1f),
                         maxLines = 1,
-                        modifier = Modifier.padding(bottom = 3.dp),
                     )
+                    if (hasValue) {
+                        Text(
+                            text = unit,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDimmed) 0.5f else 0.8f),
+                            maxLines = 1,
+                            modifier = Modifier.padding(bottom = 3.dp),
+                        )
+                    }
                 }
             }
         }
@@ -727,7 +732,6 @@ private fun StatCard(
  *
  * Play / Pause / Reset icons are never mirrored in RTL.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MeterBottomToolbar(
     isManuallyPaused: Boolean,
@@ -774,7 +778,7 @@ private fun MeterBottomToolbar(
             }
         },
     ) {
-        ToggleButton(
+        ExpressiveIconToggleButton(
             checked = isManuallyPaused,
             onCheckedChange = { willPause ->
                 haptics.performHapticFeedback(

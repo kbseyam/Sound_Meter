@@ -123,6 +123,7 @@ internal fun SoundLevelGauge(
     val majorTickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDimmed) 0.28f else 0.56f)
     val haloSurfaceColor = MaterialTheme.colorScheme.surface
 
+    val outerLayoutDirection = LocalLayoutDirection.current
     val quietBandSweep = ((SoundLevelBand.QUIET_UPPER_BOUND_DB - MIN_DB) / DB_SPAN) * GAUGE_SWEEP_ANGLE_DEG
     val moderateBandSweep =
         ((SoundLevelBand.MODERATE_UPPER_BOUND_DB - SoundLevelBand.QUIET_UPPER_BOUND_DB) / DB_SPAN) * GAUGE_SWEEP_ANGLE_DEG
@@ -189,6 +190,7 @@ internal fun SoundLevelGauge(
                     val dotInnerRadius = strokeWidth * 0.26f
                     val peakInnerRadius = radius - strokeWidth * 0.66f
                     val peakOuterRadius = radius + strokeWidth * 0.66f
+                    val peakHaloStrokeWidth = peakTickStroke.width + 3.dp.toPx()
 
                     onDrawBehind {
                         // Subtle 3-band semantic track.
@@ -281,7 +283,7 @@ internal fun SoundLevelGauge(
                                 color = haloSurfaceColor,
                                 start = Offset(centerX + peakInnerRadius * cosP, centerY + peakInnerRadius * sinP),
                                 end = Offset(centerX + peakOuterRadius * cosP, centerY + peakOuterRadius * sinP),
-                                strokeWidth = peakTickStroke.width + 3.dp.toPx(),
+                                strokeWidth = peakHaloStrokeWidth,
                                 cap = StrokeCap.Round,
                             )
                             drawLine(
@@ -307,12 +309,16 @@ internal fun SoundLevelGauge(
                     formatter = formatter,
                     isDimmed = isDimmed,
                 )
-                PeakHoldChip(
-                    snapshot = snapshot,
-                    showDecimal = showDecimal,
-                    formatter = formatter,
-                    isDimmed = isDimmed,
-                )
+                // Restore app's natural layout direction (RTL in Arabic) so the label precedes
+                // the LTR-isolated numeric+unit value.
+                CompositionLocalProvider(LocalLayoutDirection provides outerLayoutDirection) {
+                    PeakHoldChip(
+                        snapshot = snapshot,
+                        showDecimal = showDecimal,
+                        formatter = formatter,
+                        isDimmed = isDimmed,
+                    )
+                }
             }
         }
     }
