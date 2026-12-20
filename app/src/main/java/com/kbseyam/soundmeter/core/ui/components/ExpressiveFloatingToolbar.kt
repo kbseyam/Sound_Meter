@@ -3,6 +3,7 @@ package com.kbseyam.soundmeter.core.ui.components
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -16,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.VerticalFloatingToolbar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +68,42 @@ fun ExpressiveFloatingToolbar(
 }
 
 /**
+ * Flexible `ColumnScope` wrapper around Material 3 `1.6.0-alpha03` [VerticalFloatingToolbar].
+ *
+ * Used along the end edge in short-height landscape layouts to free vertical space for the
+ * live gauge, stats, and graph while keeping the same vibrant toolbar styling as
+ * [ExpressiveFloatingToolbar].
+ */
+@Composable
+fun ExpressiveVerticalFloatingToolbar(
+    modifier: Modifier = Modifier,
+    expanded: Boolean = true,
+    colors: FloatingToolbarColors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+    contentPadding: PaddingValues = FloatingToolbarDefaults.ContentPadding,
+    scrollBehavior: FloatingToolbarScrollBehavior? = null,
+    shape: Shape = FloatingToolbarDefaults.ContainerShape,
+    leadingContent: @Composable (ColumnScope.() -> Unit)? = null,
+    trailingContent: @Composable (ColumnScope.() -> Unit)? = null,
+    expandedShadowElevation: Dp = FloatingToolbarDefaults.ContainerExpandedElevation,
+    collapsedShadowElevation: Dp = FloatingToolbarDefaults.ContainerCollapsedElevation,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    VerticalFloatingToolbar(
+        expanded = expanded,
+        modifier = modifier,
+        colors = colors,
+        contentPadding = contentPadding,
+        scrollBehavior = scrollBehavior,
+        shape = shape,
+        leadingContent = leadingContent,
+        trailingContent = trailingContent,
+        expandedShadowElevation = expandedShadowElevation,
+        collapsedShadowElevation = collapsedShadowElevation,
+        content = content,
+    )
+}
+
+/**
  * Thin wrapper isolating `@OptIn(ExperimentalMaterial3ExpressiveApi::class)` for the
  * `ToggleButton` overload with a dedicated morphing [icon] slot.
  */
@@ -87,6 +125,27 @@ fun ExpressiveIconToggleButton(
         enabled = enabled,
         icon = icon,
         contentPadding = contentPadding,
+        content = content,
+    )
+}
+
+/**
+ * Icon-only expressive [ToggleButton] wrapper sized for narrow vertical floating toolbars.
+ */
+@Composable
+fun ExpressiveCompactToggleButton(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    ToggleButton(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+        contentPadding = PaddingValues(0.dp),
         content = content,
     )
 }
@@ -150,5 +209,39 @@ private fun ExpressiveFloatingToolbarDarkPreview() {
 private fun ExpressiveFloatingToolbarRtlPreview() {
     SoundMeterTheme(darkTheme = false) {
         FloatingToolbarPreviewFixture()
+    }
+}
+
+@Preview(name = "VerticalFloatingToolbar — Light", showBackground = true)
+@Composable
+private fun ExpressiveVerticalFloatingToolbarLightPreview() {
+    var paused by remember { mutableStateOf(false) }
+    SoundMeterTheme(darkTheme = false) {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            Box(modifier = Modifier.padding(16.dp), contentAlignment = Alignment.Center) {
+                ExpressiveVerticalFloatingToolbar(
+                    leadingContent = {
+                        Text(
+                            text = "↺",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    },
+                    trailingContent = {
+                        Text(
+                            text = "⚙",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    },
+                ) {
+                    ToggleButton(
+                        checked = paused,
+                        onCheckedChange = { paused = it },
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text(text = if (paused) "▶" else "⏸")
+                    }
+                }
+            }
+        }
     }
 }

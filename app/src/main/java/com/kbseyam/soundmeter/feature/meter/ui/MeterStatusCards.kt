@@ -40,6 +40,7 @@ internal fun MicPermissionCard(
     onGrantPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val isPermanent = permissionState == MicPermissionState.PERMANENTLY_DENIED
     val badgeShape = ExpressiveIndicatorShapes.toShape(ExpressiveIndicatorShapes.permissionBadgePolygon)
@@ -79,13 +80,16 @@ internal fun MicPermissionCard(
         tonalElevation = 1.dp,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 28.dp, vertical = 32.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 20.dp else 28.dp,
+                vertical = if (compact) 16.dp else 32.dp,
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(88.dp)
+                    .size(if (compact) 56.dp else 88.dp)
                     .clip(badgeShape)
                     .background(containerColor),
                 contentAlignment = Alignment.Center,
@@ -94,15 +98,21 @@ internal fun MicPermissionCard(
                     painter = painterResource(iconRes),
                     contentDescription = stringResource(R.string.cd_permission_badge),
                     tint = onContainerColor,
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(if (compact) 26.dp else 38.dp),
                 )
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            if (!compact) {
+                Spacer(modifier = Modifier.height(4.dp))
+            }
 
             Text(
                 text = stringResource(titleRes),
-                style = MaterialTheme.typography.headlineSmallEmphasized,
+                style = if (compact) {
+                    MaterialTheme.typography.titleLargeEmphasized
+                } else {
+                    MaterialTheme.typography.headlineSmallEmphasized
+                },
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
             )
@@ -114,7 +124,9 @@ internal fun MicPermissionCard(
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            if (!compact) {
+                Spacer(modifier = Modifier.height(8.dp))
+            }
 
             Button(
                 onClick = if (isPermanent) onOpenAppSettings else onGrantPermission,
@@ -133,6 +145,7 @@ internal fun MicLoadingCard(
     title: String,
     body: String,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     Surface(
         modifier = modifier
@@ -142,12 +155,15 @@ internal fun MicLoadingCard(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 20.dp else 24.dp,
+                vertical = if (compact) 16.dp else 28.dp,
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
         ) {
             ExpressiveContainedLoadingIndicator(
-                modifier = Modifier.size(64.dp),
+                modifier = Modifier.size(if (compact) 48.dp else 64.dp),
             )
             Text(
                 text = title,
@@ -174,6 +190,7 @@ internal fun MicErrorCard(
     reason: AudioErrorReason,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val badgeShape = ExpressiveIndicatorShapes.toShape(ExpressiveIndicatorShapes.errorBadgePolygon)
     val messageRes = when (reason) {
@@ -191,13 +208,16 @@ internal fun MicErrorCard(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 20.dp else 24.dp,
+                vertical = if (compact) 16.dp else 28.dp,
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(76.dp)
+                    .size(if (compact) 52.dp else 76.dp)
                     .clip(badgeShape)
                     .background(MaterialTheme.colorScheme.errorContainer),
                 contentAlignment = Alignment.Center,
@@ -206,7 +226,7 @@ internal fun MicErrorCard(
                     painter = painterResource(R.drawable.ic_error_outline_24),
                     contentDescription = stringResource(R.string.cd_error_badge),
                     tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(if (compact) 24.dp else 34.dp),
                 )
             }
 
@@ -224,7 +244,9 @@ internal fun MicErrorCard(
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            if (!compact) {
+                Spacer(modifier = Modifier.height(4.dp))
+            }
 
             Button(onClick = onRetry) {
                 Text(text = stringResource(R.string.action_retry))

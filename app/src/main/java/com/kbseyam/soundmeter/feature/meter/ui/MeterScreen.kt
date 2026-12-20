@@ -24,7 +24,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.kbseyam.soundmeter.R
@@ -59,8 +62,10 @@ import com.kbseyam.soundmeter.core.audio.AutoPauseReason
 import com.kbseyam.soundmeter.core.audio.MeterSnapshot
 import com.kbseyam.soundmeter.core.settings.GraphDuration
 import com.kbseyam.soundmeter.core.settings.ResponseMode
+import com.kbseyam.soundmeter.core.ui.components.ExpressiveCompactToggleButton
 import com.kbseyam.soundmeter.core.ui.components.ExpressiveFloatingToolbar
 import com.kbseyam.soundmeter.core.ui.components.ExpressiveIconToggleButton
+import com.kbseyam.soundmeter.core.ui.components.ExpressiveVerticalFloatingToolbar
 import com.kbseyam.soundmeter.core.ui.theme.SoundLevelBand
 import com.kbseyam.soundmeter.core.ui.theme.SoundMeterReadoutTextStyles
 import com.kbseyam.soundmeter.core.ui.theme.SoundMeterTheme
@@ -71,6 +76,12 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 private val FLOATING_TOOLBAR_CLEARANCE = 88.dp
+private val VERTICAL_TOOLBAR_CLEARANCE = 76.dp
+private val WIDE_WIDTH_BREAKPOINT = 600.dp
+private val SHORT_CHROME_HEIGHT_BREAKPOINT = 500.dp
+private val SHORT_COLUMN_HEIGHT_BREAKPOINT = 520.dp
+private val COMPACT_SCROLL_GAUGE_HEIGHT = 220.dp
+private val COMPACT_SCROLL_GRAPH_HEIGHT = 168.dp
 
 private enum class MeterScreenMode {
     PERMISSION,
@@ -141,7 +152,12 @@ fun MeterScreen(
                 .fillMaxSize()
                 .safeDrawingPadding(),
         ) {
-            val isWideOrLandscape = maxWidth >= 600.dp || maxWidth > maxHeight
+            val isWide = maxWidth >= WIDE_WIDTH_BREAKPOINT
+            val isShortChrome = maxHeight < SHORT_CHROME_HEIGHT_BREAKPOINT
+            val useVerticalToolbar = isWide && isShortChrome
+            val isShortCompactColumn = !isWide && maxHeight < SHORT_COLUMN_HEIGHT_BREAKPOINT
+            val bottomContentPadding = if (useVerticalToolbar) 12.dp else FLOATING_TOOLBAR_CLEARANCE
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -150,160 +166,205 @@ fun MeterScreen(
                 MeterTopBar(
                     uiState = uiState,
                     formatter = formatter,
+                    compact = isShortChrome,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = if (isWideOrLandscape) 8.dp else 10.dp),
+                        .padding(
+                            top = if (isShortChrome) 6.dp else 8.dp,
+                            bottom = if (isShortChrome) 6.dp else 10.dp,
+                        ),
                 )
 
-                AnimatedContent(
-                    targetState = screenMode,
-                    transitionSpec = {
-                        (fadeIn(motionScheme.defaultEffectsSpec()) +
-                            scaleIn(
-                                initialScale = 0.96f,
-                                animationSpec = motionScheme.fastSpatialSpec(),
-                            )) togetherWith fadeOut(motionScheme.fastEffectsSpec())
-                    },
-                    label = "meter_screen_mode",
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                ) { mode ->
-                    when (mode) {
-                        MeterScreenMode.PERMISSION -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                MicPermissionCard(
-                                    permissionState = uiState.permissionState,
-                                    onGrantPermission = permissionActions.requestPermission,
-                                    onOpenAppSettings = permissionActions.openAppSettings,
+                ) {
+                    AnimatedContent(
+                        targetState = screenMode,
+                        transitionSpec = {
+                            (fadeIn(motionScheme.defaultEffectsSpec()) +
+                                scaleIn(
+                                    initialScale = 0.96f,
+                                    animationSpec = motionScheme.fastSpatialSpec(),
+                                )) togetherWith fadeOut(motionScheme.fastEffectsSpec())
+                        },
+                        label = "meter_screen_mode",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                end = if (useVerticalToolbar) VERTICAL_TOOLBAR_CLEARANCE else 0.dp,
+                            ),
+                    ) { mode ->
+                        when (mode) {
+                            MeterScreenMode.PERMISSION -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(bottom = bottomContentPadding),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    MicPermissionCard(
+                                        permissionState = uiState.permissionState,
+                                        onGrantPermission = permissionActions.requestPermission,
+                                        onOpenAppSettings = permissionActions.openAppSettings,
+                                        compact = isShortChrome,
+                                    )
+                                }
+                            }
+
+                            MeterScreenMode.LOADING -> {
+                                val title = when (uiState.status) {
+                                    is AudioSessionStatus.Retrying ->
+                                        stringResource(R.string.status_retrying_title)
+                                    else ->
+                                        stringResource(R.string.status_starting_title)
+                                }
+                                val body = when (val status = uiState.status) {
+                                    is AudioSessionStatus.Retrying -> stringResource(
+                                        R.string.status_retrying_body,
+                                        isolateLtr(formatter.formatInt(status.attempt)),
+                                        isolateLtr(formatter.formatInt(status.maxAttempts)),
+                                    )
+                                    else -> stringResource(R.string.status_starting_body)
+                                }
+                                if (uiState.hasData) {
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        MeterLiveContent(
+                                            uiState = uiState,
+                                            snapshot = snapshot,
+                                            formatter = formatter,
+                                            isWide = isWide,
+                                            isShortCompactColumn = isShortCompactColumn,
+                                            isCompactStats = isShortChrome,
+                                            isDimmed = true,
+                                            bottomPadding = bottomContentPadding,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(horizontal = 8.dp)
+                                                .padding(bottom = bottomContentPadding),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            MicLoadingCard(
+                                                title = title,
+                                                body = body,
+                                                compact = isShortChrome,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(bottom = bottomContentPadding),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        MicLoadingCard(
+                                            title = title,
+                                            body = body,
+                                            compact = isShortChrome,
+                                        )
+                                    }
+                                }
+                            }
+
+                            MeterScreenMode.ERROR -> {
+                                val errorReason = (uiState.status as? AudioSessionStatus.Error)?.reason
+                                    ?: AudioErrorReason.INITIALIZATION_FAILED
+                                if (uiState.hasData) {
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        MeterLiveContent(
+                                            uiState = uiState,
+                                            snapshot = snapshot,
+                                            formatter = formatter,
+                                            isWide = isWide,
+                                            isShortCompactColumn = isShortCompactColumn,
+                                            isCompactStats = isShortChrome,
+                                            isDimmed = true,
+                                            bottomPadding = bottomContentPadding,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(horizontal = 8.dp)
+                                                .padding(bottom = bottomContentPadding),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            MicErrorCard(
+                                                reason = errorReason,
+                                                onRetry = onRetry,
+                                                compact = isShortChrome,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(bottom = bottomContentPadding),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        MicErrorCard(
+                                            reason = errorReason,
+                                            onRetry = onRetry,
+                                            compact = isShortChrome,
+                                        )
+                                    }
+                                }
+                            }
+
+                            MeterScreenMode.METER -> {
+                                MeterLiveContent(
+                                    uiState = uiState,
+                                    snapshot = snapshot,
+                                    formatter = formatter,
+                                    isWide = isWide,
+                                    isShortCompactColumn = isShortCompactColumn,
+                                    isCompactStats = isShortChrome,
+                                    isDimmed = uiState.isPaused,
+                                    bottomPadding = bottomContentPadding,
+                                    modifier = Modifier.fillMaxSize(),
                                 )
                             }
                         }
+                    }
 
-                        MeterScreenMode.LOADING -> {
-                            val title = when (uiState.status) {
-                                is AudioSessionStatus.Retrying ->
-                                    stringResource(R.string.status_retrying_title)
-                                else ->
-                                    stringResource(R.string.status_starting_title)
-                            }
-                            val body = when (val status = uiState.status) {
-                                is AudioSessionStatus.Retrying -> stringResource(
-                                    R.string.status_retrying_body,
-                                    isolateLtr(formatter.formatInt(status.attempt)),
-                                    isolateLtr(formatter.formatInt(status.maxAttempts)),
-                                )
-                                else -> stringResource(R.string.status_starting_body)
-                            }
-                            if (uiState.hasData) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
-                                ) {
-                                    MeterLiveContent(
-                                        uiState = uiState,
-                                        snapshot = snapshot,
-                                        formatter = formatter,
-                                        isWideOrLandscape = isWideOrLandscape,
-                                        isDimmed = true,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                    MicLoadingCard(
-                                        title = title,
-                                        body = body,
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .padding(horizontal = 8.dp),
-                                    )
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    MicLoadingCard(
-                                        title = title,
-                                        body = body,
-                                    )
-                                }
-                            }
-                        }
-
-                        MeterScreenMode.ERROR -> {
-                            val errorReason = (uiState.status as? AudioSessionStatus.Error)?.reason
-                                ?: AudioErrorReason.INITIALIZATION_FAILED
-                            if (uiState.hasData) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
-                                ) {
-                                    MeterLiveContent(
-                                        uiState = uiState,
-                                        snapshot = snapshot,
-                                        formatter = formatter,
-                                        isWideOrLandscape = isWideOrLandscape,
-                                        isDimmed = true,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                    MicErrorCard(
-                                        reason = errorReason,
-                                        onRetry = onRetry,
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .padding(horizontal = 8.dp),
-                                    )
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    MicErrorCard(
-                                        reason = errorReason,
-                                        onRetry = onRetry,
-                                    )
-                                }
-                            }
-                        }
-
-                        MeterScreenMode.METER -> {
-                            MeterLiveContent(
-                                uiState = uiState,
-                                snapshot = snapshot,
-                                formatter = formatter,
-                                isWideOrLandscape = isWideOrLandscape,
-                                isDimmed = uiState.isPaused,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(bottom = FLOATING_TOOLBAR_CLEARANCE),
-                            )
-                        }
+                    if (useVerticalToolbar) {
+                        MeterEndToolbar(
+                            isManuallyPaused = uiState.isManuallyPaused,
+                            canControlPlayback = canControlPlayback,
+                            canReset = canReset,
+                            onTogglePause = onTogglePause,
+                            onReset = onReset,
+                            onOpenSettings = onOpenSettings,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(bottom = 12.dp),
+                        )
+                    } else {
+                        MeterBottomToolbar(
+                            isManuallyPaused = uiState.isManuallyPaused,
+                            canControlPlayback = canControlPlayback,
+                            canReset = canReset,
+                            onTogglePause = onTogglePause,
+                            onReset = onReset,
+                            onOpenSettings = onOpenSettings,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 12.dp),
+                        )
                     }
                 }
             }
-
-            MeterBottomToolbar(
-                isManuallyPaused = uiState.isManuallyPaused,
-                canControlPlayback = canControlPlayback,
-                canReset = canReset,
-                onTogglePause = onTogglePause,
-                onReset = onReset,
-                onOpenSettings = onOpenSettings,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp),
-            )
         }
     }
 }
@@ -313,22 +374,68 @@ private fun MeterLiveContent(
     uiState: MeterUiState,
     snapshot: StateFlow<MeterSnapshot>,
     formatter: MeterFormatter,
-    isWideOrLandscape: Boolean,
+    isWide: Boolean,
+    isShortCompactColumn: Boolean,
+    isCompactStats: Boolean,
     isDimmed: Boolean,
+    bottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
-    if (isWideOrLandscape) {
-        Row(
-            modifier = modifier,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    when {
+        isWide -> {
+            Row(
+                modifier = modifier.padding(bottom = bottomPadding),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.45f)
+                        .fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                ) {
+                    SoundLevelGauge(
+                        snapshot = snapshot,
+                        showDecimal = uiState.showDecimal,
+                        formatter = formatter,
+                        isDimmed = isDimmed,
+                        modifier = Modifier
+                            .weight(1f)
+                            .widthIn(max = 300.dp)
+                            .fillMaxWidth(),
+                    )
+                    MeterStatsRow(
+                        minDb = uiState.minDb,
+                        avgDb = uiState.avgDb,
+                        maxDb = uiState.maxDb,
+                        showDecimal = uiState.showDecimal,
+                        formatter = formatter,
+                        isDimmed = isDimmed,
+                        compact = isCompactStats,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                SoundLevelGraphCard(
+                    snapshot = snapshot,
+                    graphDurationSeconds = uiState.graphDuration.seconds,
+                    formatter = formatter,
+                    isDimmed = isDimmed,
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+
+        isShortCompactColumn -> {
             Column(
-                modifier = Modifier
-                    .weight(0.45f)
-                    .fillMaxHeight(),
+                modifier = modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = bottomPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 SoundLevelGauge(
                     snapshot = snapshot,
@@ -336,10 +443,10 @@ private fun MeterLiveContent(
                     formatter = formatter,
                     isDimmed = isDimmed,
                     modifier = Modifier
-                        .weight(1f, fill = false)
-                        .widthIn(max = 260.dp)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .height(COMPACT_SCROLL_GAUGE_HEIGHT),
                 )
+
                 MeterStatsRow(
                     minDb = uiState.minDb,
                     avgDb = uiState.avgDb,
@@ -347,63 +454,67 @@ private fun MeterLiveContent(
                     showDecimal = uiState.showDecimal,
                     formatter = formatter,
                     isDimmed = isDimmed,
+                    compact = isCompactStats,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            }
 
-            SoundLevelGraphCard(
-                snapshot = snapshot,
-                graphDurationSeconds = uiState.graphDuration.seconds,
-                formatter = formatter,
-                isDimmed = isDimmed,
-                modifier = Modifier
-                    .weight(0.55f)
-                    .fillMaxHeight(),
-            )
-        }
-    } else {
-        Column(
-            modifier = modifier,
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.54f),
-                contentAlignment = Alignment.Center,
-            ) {
-                SoundLevelGauge(
+                SoundLevelGraphCard(
                     snapshot = snapshot,
-                    showDecimal = uiState.showDecimal,
+                    graphDurationSeconds = uiState.graphDuration.seconds,
                     formatter = formatter,
                     isDimmed = isDimmed,
                     modifier = Modifier
-                        .widthIn(max = 310.dp)
-                        .fillMaxHeight(),
+                        .fillMaxWidth()
+                        .height(COMPACT_SCROLL_GRAPH_HEIGHT),
                 )
             }
+        }
 
-            MeterStatsRow(
-                minDb = uiState.minDb,
-                avgDb = uiState.avgDb,
-                maxDb = uiState.maxDb,
-                showDecimal = uiState.showDecimal,
-                formatter = formatter,
-                isDimmed = isDimmed,
-                modifier = Modifier.fillMaxWidth(),
-            )
+        else -> {
+            Column(
+                modifier = modifier.padding(bottom = bottomPadding),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.54f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SoundLevelGauge(
+                        snapshot = snapshot,
+                        showDecimal = uiState.showDecimal,
+                        formatter = formatter,
+                        isDimmed = isDimmed,
+                        modifier = Modifier
+                            .widthIn(max = 320.dp)
+                            .fillMaxSize(),
+                    )
+                }
 
-            SoundLevelGraphCard(
-                snapshot = snapshot,
-                graphDurationSeconds = uiState.graphDuration.seconds,
-                formatter = formatter,
-                isDimmed = isDimmed,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.46f)
-                    .heightIn(min = 148.dp),
-            )
+                MeterStatsRow(
+                    minDb = uiState.minDb,
+                    avgDb = uiState.avgDb,
+                    maxDb = uiState.maxDb,
+                    showDecimal = uiState.showDecimal,
+                    formatter = formatter,
+                    isDimmed = isDimmed,
+                    compact = false,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                SoundLevelGraphCard(
+                    snapshot = snapshot,
+                    graphDurationSeconds = uiState.graphDuration.seconds,
+                    formatter = formatter,
+                    isDimmed = isDimmed,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.46f)
+                        .heightIn(min = 148.dp),
+                )
+            }
         }
     }
 }
@@ -412,6 +523,7 @@ private fun MeterLiveContent(
 private fun MeterTopBar(
     uiState: MeterUiState,
     formatter: MeterFormatter,
+    compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val unit = stringResource(R.string.unit_db)
@@ -424,91 +536,125 @@ private fun MeterTopBar(
 
     val (label, dotColor, containerColor, contentColor) = resolveStatusBadgeStyle(uiState)
 
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    val metadataPills: @Composable () -> Unit = {
+        // Active-only Session Timer (~1 Hz on slow path).
+        Surface(
+            shape = MaterialTheme.shapes.full,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.clearAndSetSemantics {
+                contentDescription = timerDescription
+            },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_timer_24),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = timerText,
+                    style = SoundMeterReadoutTextStyles.sessionTimer,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        // Response mode badge (Fast / Slow).
+        MetadataPill(text = modeLabel)
+
+        // Calibration badge shown only when non-zero.
+        if (abs(uiState.calibrationOffsetDb) >= 0.05f) {
+            val calFormatted = formatter.formatCalibrationOffset(uiState.calibrationOffsetDb, unit)
+            MetadataPill(
+                text = stringResource(R.string.calibration_badge, calFormatted),
+            )
+        }
+    }
+
+    val statusBadge: @Composable () -> Unit = {
+        Surface(
+            shape = MaterialTheme.shapes.full,
+            color = containerColor,
+            modifier = Modifier.semantics(mergeDescendants = true) {},
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(MaterialTheme.shapes.full)
+                        .background(dotColor),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMediumEmphasized,
+                    color = contentColor,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+
+    if (compact) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.titleLargeEmphasized,
+                style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
             )
 
-            Surface(
-                shape = MaterialTheme.shapes.full,
-                color = containerColor,
-                modifier = Modifier.semantics(mergeDescendants = true) {},
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(MaterialTheme.shapes.full)
-                            .background(dotColor),
-                    )
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMediumEmphasized,
-                        color = contentColor,
-                        maxLines = 1,
-                    )
-                }
+                metadataPills()
             }
+
+            statusBadge()
         }
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+    } else {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Active-only Session Timer (~1 Hz on slow path).
-            Surface(
-                shape = MaterialTheme.shapes.full,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.clearAndSetSemantics {
-                    contentDescription = timerDescription
-                },
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_timer_24),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        text = timerText,
-                        style = SoundMeterReadoutTextStyles.sessionTimer,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+
+                statusBadge()
             }
 
-            // Response mode badge (Fast / Slow).
-            MetadataPill(text = modeLabel)
-
-            // Calibration badge shown only when non-zero.
-            if (abs(uiState.calibrationOffsetDb) >= 0.05f) {
-                val calFormatted = formatter.formatCalibrationOffset(uiState.calibrationOffsetDb, unit)
-                MetadataPill(
-                    text = stringResource(R.string.calibration_badge, calFormatted),
-                )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                metadataPills()
             }
         }
     }
@@ -613,11 +759,12 @@ private fun MeterStatsRow(
     showDecimal: Boolean,
     formatter: MeterFormatter,
     isDimmed: Boolean,
+    compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
     ) {
         StatCard(
             label = stringResource(R.string.stat_min),
@@ -625,6 +772,7 @@ private fun MeterStatsRow(
             showDecimal = showDecimal,
             formatter = formatter,
             isDimmed = isDimmed,
+            compact = compact,
             modifier = Modifier.weight(1f),
         )
         StatCard(
@@ -633,6 +781,7 @@ private fun MeterStatsRow(
             showDecimal = showDecimal,
             formatter = formatter,
             isDimmed = isDimmed,
+            compact = compact,
             modifier = Modifier.weight(1f),
         )
         StatCard(
@@ -641,6 +790,7 @@ private fun MeterStatsRow(
             showDecimal = showDecimal,
             formatter = formatter,
             isDimmed = isDimmed,
+            compact = compact,
             modifier = Modifier.weight(1f),
         )
     }
@@ -653,6 +803,7 @@ private fun StatCard(
     showDecimal: Boolean,
     formatter: MeterFormatter,
     isDimmed: Boolean,
+    compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val unit = stringResource(R.string.unit_db)
@@ -681,15 +832,18 @@ private fun StatCard(
         modifier = modifier.clearAndSetSemantics {
             contentDescription = contentDesc
         },
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(if (compact) 16.dp else 20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(
+                    horizontal = if (compact) 8.dp else 12.dp,
+                    vertical = if (compact) 6.dp else 10.dp,
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp),
         ) {
             Text(
                 text = label,
@@ -705,7 +859,11 @@ private fun StatCard(
                 ) {
                     Text(
                         text = numericText,
-                        style = SoundMeterReadoutTextStyles.statValue,
+                        style = if (compact) {
+                            SoundMeterReadoutTextStyles.peakHoldValue
+                        } else {
+                            SoundMeterReadoutTextStyles.statValue
+                        },
                         color = valueColor.copy(alpha = if (isDimmed) 0.6f else 1f),
                         maxLines = 1,
                     )
@@ -715,7 +873,7 @@ private fun StatCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDimmed) 0.5f else 0.8f),
                             maxLines = 1,
-                            modifier = Modifier.padding(bottom = 3.dp),
+                            modifier = Modifier.padding(bottom = if (compact) 2.dp else 3.dp),
                         )
                     }
                 }
@@ -807,6 +965,80 @@ private fun MeterBottomToolbar(
                 text = toggleLabel,
                 style = MaterialTheme.typography.labelLargeEmphasized,
                 maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * Vertical floating toolbar anchored along the end edge in short-height landscape layouts.
+ * Uses icon-only Reset, morphing Pause / Resume toggle, and Settings actions while preserving
+ * full accessibility labels and haptics.
+ */
+@Composable
+private fun MeterEndToolbar(
+    isManuallyPaused: Boolean,
+    canControlPlayback: Boolean,
+    canReset: Boolean,
+    onTogglePause: () -> Unit,
+    onReset: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalHapticFeedback.current
+    val stateDesc = stringResource(
+        if (isManuallyPaused) R.string.state_paused else R.string.state_measuring,
+    )
+    val toggleContentDesc = stringResource(
+        if (isManuallyPaused) R.string.cd_resume else R.string.cd_pause,
+    )
+
+    ExpressiveVerticalFloatingToolbar(
+        modifier = modifier,
+        leadingContent = {
+            IconButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onReset()
+                },
+                enabled = canReset,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_restart_alt_24),
+                    contentDescription = stringResource(R.string.cd_reset),
+                )
+            }
+        },
+        trailingContent = {
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_settings_24),
+                    contentDescription = stringResource(R.string.cd_settings),
+                )
+            }
+        },
+    ) {
+        ExpressiveCompactToggleButton(
+            checked = isManuallyPaused,
+            onCheckedChange = { willPause ->
+                haptics.performHapticFeedback(
+                    if (willPause) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+                )
+                onTogglePause()
+            },
+            enabled = canControlPlayback,
+            modifier = Modifier
+                .size(48.dp)
+                .semantics {
+                    contentDescription = toggleContentDesc
+                    stateDescription = stateDesc
+                },
+        ) {
+            Icon(
+                painter = painterResource(
+                    if (isManuallyPaused) R.drawable.ic_play_arrow_24 else R.drawable.ic_pause_24,
+                ),
+                contentDescription = null,
             )
         }
     }
@@ -918,13 +1150,72 @@ private fun MeterScreenArabicRtlPreview() {
     }
 }
 
-@Preview(name = "Meter — Landscape Wide", showBackground = true, widthDp = 840, heightDp = 420)
+@Preview(name = "Meter — Landscape Wide", showBackground = true, widthDp = 840, heightDp = 412)
 @Composable
 private fun MeterScreenLandscapePreview() {
     val snapshot = rememberPreviewSnapshotFlow()
     SoundMeterTheme(darkTheme = false) {
         MeterScreen(
             uiState = previewLiveState,
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Meter — Landscape Arabic RTL",
+    locale = "ar",
+    showBackground = true,
+    widthDp = 840,
+    heightDp = 412,
+)
+@Composable
+private fun MeterScreenLandscapeRtlPreview() {
+    val snapshot = rememberPreviewSnapshotFlow()
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = previewLiveState,
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(name = "Meter — Split Screen Short", showBackground = true, widthDp = 412, heightDp = 420)
+@Composable
+private fun MeterScreenSplitShortPreview() {
+    val snapshot = rememberPreviewSnapshotFlow()
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = previewLiveState,
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(name = "Meter — Landscape Permission", showBackground = true, widthDp = 840, heightDp = 412)
+@Composable
+private fun MeterScreenLandscapePermissionPreview() {
+    val snapshot = remember { MutableStateFlow(MeterSnapshot()) }
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = MeterUiState(
+                permissionState = MicPermissionState.DENIED,
+            ),
             snapshot = snapshot,
             onTogglePause = {},
             onReset = {},
