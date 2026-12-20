@@ -67,4 +67,46 @@
     <string name="cd_error_badge">Microphone error icon</string>
     <string name="state_paused">Paused</string>
     <string name="state_measuring">Measuring</string>
+
+    <!-- Settings screen -->
+    <string name="settings_title">Settings</string>
+    <string name="cd_back">Navigate back</string>
+
+    <!-- Settings section headers -->
+    <string name="settings_section_measurement">Measurement &amp; Calibration</string>
+    <string name="settings_section_display">Display &amp; Graph</string>
+    <string name="settings_section_appearance">Appearance</string>
+
+    <!-- Measurement & Calibration -->
+    <string name="settings_response_mode_title">Response mode</string>
+    <string name="settings_response_mode_supporting">Adjusts how quickly the meter reacts to sound changes.</string>
+    <string name="settings_calibration_title">Calibration offset</string>
+    <string name="settings_calibration_helper">Shifts the live reading, Min/Avg/Max, Peak Hold, and graph uniformly across your session.</string>
+    <string name="settings_calibration_reset">Reset to %1$s</string>
+    <string name="cd_calibration_reset">Reset calibration offset to %1$s</string>
+    <string name="cd_calibration_scroll_field">Calibration offset between %1$s and %2$s. Scroll vertically to adjust.</string>
+    <string name="cd_calibration_option">%1$s</string>
+
+    <!-- Display & Graph -->
+    <string name="settings_graph_duration_title">Graph duration</string>
+    <string name="settings_graph_duration_supporting">Visible time window for the live level history.</string>
+    <string name="settings_graph_duration_option">%1$s\u00A0s</string>
+    <string name="cd_graph_duration_scroll_field">Graph duration between %1$s and %2$s. Scroll vertically to adjust.</string>
+    <plurals name="settings_graph_duration_seconds_cd">
+        <item quantity="one">%1$s second</item>
+        <item quantity="other">%1$s seconds</item>
+    </plurals>
+    <string name="settings_readout_format_title">Readout format</string>
+    <string name="settings_readout_format_supporting">Choose whole numbers or one decimal place.</string>
+    <string name="settings_readout_integer">Integer</string>
+    <string name="settings_readout_decimal">Decimal</string>
+    <string name="settings_keep_screen_on_title">Keep screen on</string>
+    <string name="settings_keep_screen_on_supporting">Prevent the display from sleeping while measuring.</string>
+
+    <!-- Appearance -->
+    <string name="settings_theme_title">Theme</string>
+    <string name="settings_theme_supporting">Colors adapt automatically from your wallpaper palette.</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
 </resources>

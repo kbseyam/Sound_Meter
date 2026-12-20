@@ -67,4 +67,50 @@
     <string name="cd_error_badge">أيقونة خطأ الميكروفون</string>
     <string name="state_paused">متوقف</string>
     <string name="state_measuring">جارٍ القياس</string>
+
+    <!-- Settings screen -->
+    <string name="settings_title">الإعدادات</string>
+    <string name="cd_back">رجوع</string>
+
+    <!-- Settings section headers -->
+    <string name="settings_section_measurement">القياس والمعايرة</string>
+    <string name="settings_section_display">العرض والرسم البياني</string>
+    <string name="settings_section_appearance">المظهر</string>
+
+    <!-- Measurement & Calibration -->
+    <string name="settings_response_mode_title">وضع الاستجابة</string>
+    <string name="settings_response_mode_supporting">يضبط سرعة تفاعل المقياس مع تغيّرات الصوت.</string>
+    <string name="settings_calibration_title">إزاحة المعايرة</string>
+    <string name="settings_calibration_helper">تُعدّل القراءة المباشرة والأدنى/المتوسط/الأعلى والذروة والرسم البياني بشكل موحّد خلال الجلسة.</string>
+    <string name="settings_calibration_reset">إعادة إلى %1$s</string>
+    <string name="cd_calibration_reset">إعادة إزاحة المعايرة إلى %1$s</string>
+    <string name="cd_calibration_scroll_field">إزاحة المعايرة بين %1$s و%2$s. مرّر عموديًا للتعديل.</string>
+    <string name="cd_calibration_option">%1$s</string>
+
+    <!-- Display & Graph -->
+    <string name="settings_graph_duration_title">مدة الرسم البياني</string>
+    <string name="settings_graph_duration_supporting">النافذة الزمنية الظاهرة لسجل مستوى الصوت.</string>
+    <string name="settings_graph_duration_option">%1$s\u00A0ث</string>
+    <string name="cd_graph_duration_scroll_field">مدة الرسم البياني بين %1$s و%2$s. مرّر عموديًا للتعديل.</string>
+    <plurals name="settings_graph_duration_seconds_cd">
+        <item quantity="zero">صفر ثانية</item>
+        <item quantity="one">ثانية واحدة</item>
+        <item quantity="two">ثانيتان</item>
+        <item quantity="few">%1$s ثوانٍ</item>
+        <item quantity="many">%1$s ثانية</item>
+        <item quantity="other">%1$s ثانية</item>
+    </plurals>
+    <string name="settings_readout_format_title">تنسيق القراءة</string>
+    <string name="settings_readout_format_supporting">اختر أرقامًا صحيحة أو منزلة عشرية واحدة.</string>
+    <string name="settings_readout_integer">عدد صحيح</string>
+    <string name="settings_readout_decimal">عشري</string>
+    <string name="settings_keep_screen_on_title">إبقاء الشاشة مضاءة</string>
+    <string name="settings_keep_screen_on_supporting">منع الشاشة من الإطفاء أثناء القياس.</string>
+
+    <!-- Appearance -->
+    <string name="settings_theme_title">المظهر</string>
+    <string name="settings_theme_supporting">تتكيّف الألوان تلقائيًا مع ألوان خلفية جهازك.</string>
+    <string name="settings_theme_system">النظام</string>
+    <string name="settings_theme_light">فاتح</string>
+    <string name="settings_theme_dark">داكن</string>
 </resources>

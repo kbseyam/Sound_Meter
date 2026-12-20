@@ -102,8 +102,13 @@ fun AppNavigation(
                             backStack.removeLastOrNull()
                         }
                     },
-                    onThemeModeSelected = settingsViewModel::updateThemeMode,
+                    onResponseModeSelected = settingsViewModel::updateResponseMode,
+                    onCalibrationOffsetChanged = settingsViewModel::updateCalibrationOffset,
                     onResetCalibration = settingsViewModel::resetCalibration,
+                    onGraphDurationSelected = settingsViewModel::updateGraphDuration,
+                    onShowDecimalChanged = settingsViewModel::updateShowDecimal,
+                    onThemeModeSelected = settingsViewModel::updateThemeMode,
+                    onKeepScreenOnChanged = settingsViewModel::updateKeepScreenOn,
                 )
             }
         },

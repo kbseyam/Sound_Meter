@@ -9,8 +9,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kbseyam.soundmeter.core.settings.ThemeMode
@@ -36,18 +37,25 @@ class MainActivity : ComponentActivity() {
             }
 
             // Keep status/navigation bar icon contrast aligned with the app's selected theme,
-            // not only the device night mode.
-            DisposableEffect(darkTheme) {
-                val barStyle = if (darkTheme) {
-                    SystemBarStyle.dark(Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            // not only the device night mode (avoids empty DisposableEffect.onDispose {}).
+            val lastAppliedDarkTheme = remember {
+                object {
+                    var value: Boolean? = null
                 }
-                enableEdgeToEdge(
-                    statusBarStyle = barStyle,
-                    navigationBarStyle = barStyle,
-                )
-                onDispose {}
+            }
+            SideEffect {
+                if (lastAppliedDarkTheme.value != darkTheme) {
+                    lastAppliedDarkTheme.value = darkTheme
+                    val barStyle = if (darkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(
+                        statusBarStyle = barStyle,
+                        navigationBarStyle = barStyle,
+                    )
+                }
             }
 
             SoundMeterTheme(darkTheme = darkTheme) {
