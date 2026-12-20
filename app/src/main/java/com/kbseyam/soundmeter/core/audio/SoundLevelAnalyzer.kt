@@ -51,12 +51,11 @@ class SoundLevelAnalyzer(
     private var oneMinusAlpha: Double = 0.0
     private var smoothedEnergy: Double = 0.0
 
-    // Warmup state: skip leading all-zero HAL buffers (up to WARMUP_MAX_SKIP_MS) and seed
-    // the exponential smoother from the first active 50 ms window so start/resume never
-    // dips to 0 dB or drags Min/Leq down.
-    private var warmupMaxSkipSamples: Int = 0
+    // Warmup state: unconditionally skip the first WARMUP_SKIP_MS after start/resume (catches
+    // leading HAL zeros, ±1 LSB noise, and mic fade-in) and seed the exponential smoother from
+    // the first active 50 ms window so start/resume never dips to 0 dB or drags Min/Leq down.
+    private var warmupSkipSamples: Int = 0
     private var warmupSkippedSamples: Int = 0
-    private var awaitingFirstNonZeroSample: Boolean = true
     private var needsEnergySeed: Boolean = true
     private var firstWindowEnergySum: Double = 0.0
     private var firstWindowSampleCount: Int = 0
@@ -148,7 +147,6 @@ class SoundLevelAnalyzer(
         smoothedEnergy = 0.0
         samplesSinceEmission = 0
         warmupSkippedSamples = 0
-        awaitingFirstNonZeroSample = true
         needsEnergySeed = true
         firstWindowEnergySum = 0.0
         firstWindowSampleCount = 0
@@ -185,12 +183,9 @@ class SoundLevelAnalyzer(
 
     @PublishedApi
     internal fun processSingleSample(sample: Short): Float {
-        if (awaitingFirstNonZeroSample) {
-            if (sample == 0.toShort() && warmupSkippedSamples < warmupMaxSkipSamples) {
-                warmupSkippedSamples += 1
-                return Float.NaN
-            }
-            awaitingFirstNonZeroSample = false
+        if (warmupSkippedSamples < warmupSkipSamples) {
+            warmupSkippedSamples += 1
+            return Float.NaN
         }
 
         val x = sample.toDouble() * PCM_16BIT_SCALE
@@ -245,8 +240,8 @@ class SoundLevelAnalyzer(
         sampleRateHz = rateHz
         dcCoeffR = exp(-2.0 * PI * AudioConstants.DC_BLOCKER_CUTOFF_HZ / rateHz.toDouble())
         samplesPerEmission = samplesPerEmissionFor(rateHz)
-        warmupMaxSkipSamples =
-            ((rateHz.toLong() * AudioConstants.WARMUP_MAX_SKIP_MS) / 1_000L).toInt().coerceAtLeast(0)
+        warmupSkipSamples =
+            ((rateHz.toLong() * AudioConstants.WARMUP_SKIP_MS) / 1_000L).toInt().coerceAtLeast(0)
         updateTimeWeightingAlpha(rateHz, mode)
         appliedResponseMode = mode
 

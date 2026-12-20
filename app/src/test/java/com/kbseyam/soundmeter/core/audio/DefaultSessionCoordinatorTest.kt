@@ -57,14 +57,21 @@ class DefaultSessionCoordinatorTest {
             frequencyHz: Double = 1_000.0,
         ) {
             val count = (sampleRateHz * durationSec).roundToInt()
-            // Shift by 1 sample so sample[0] is non-zero (avoids sin(0) triggering HAL-zero warmup skip).
             val pcm = ShortArray(count) { i ->
-                val s = amplitude * sin(2.0 * PI * frequencyHz * (i + 1) / sampleRateHz)
+                val s = amplitude * sin(2.0 * PI * frequencyHz * i / sampleRateHz)
                 (s * 32767.0).roundToInt()
                     .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                     .toShort()
             }
             activeListener?.onPcmBatch(pcm, pcm.size, sampleRateHz)
+        }
+
+        fun emitWarmup(sampleRateHz: Int = 48_000) {
+            emitSine(
+                sampleRateHz = sampleRateHz,
+                durationSec = AudioConstants.WARMUP_SKIP_MS / 1_000.0,
+                amplitude = 0.0,
+            )
         }
 
         fun emitError(reason: AudioErrorReason, cause: Throwable? = null) {
@@ -90,6 +97,7 @@ class DefaultSessionCoordinatorTest {
 
         coordinator.start()
         source.emitStarted()
+        source.emitWarmup()
         repeat(10) {
             clock.advanceMs(50)
             source.emitSine(durationSec = 0.05, amplitude = 0.1)
@@ -128,6 +136,7 @@ class DefaultSessionCoordinatorTest {
         coordinator.updateConfig(AudioEngineConfig(graphDurationSeconds = 60))
         coordinator.start()
         source.emitStarted()
+        source.emitWarmup()
         repeat(400) { // 20 seconds @ 20 Hz
             clock.advanceMs(50)
             source.emitSine(durationSec = 0.05, amplitude = 0.1)
@@ -155,6 +164,7 @@ class DefaultSessionCoordinatorTest {
 
         coordinator.start()
         source.emitStarted()
+        source.emitWarmup()
 
         // Loud burst establishes a high peak.
         repeat(6) {
@@ -232,6 +242,7 @@ class DefaultSessionCoordinatorTest {
 
         coordinator.start()
         source.emitStarted()
+        source.emitWarmup()
         source.emitSine(durationSec = 0.1, amplitude = 0.1)
         val initialCount = coordinator.snapshot.value.graphSamples.size
         assertTrue(initialCount > 0)
@@ -248,6 +259,7 @@ class DefaultSessionCoordinatorTest {
         coordinator.setAutoPauseReason(AutoPauseReason.SETTINGS_OPEN, false)
         assertEquals(AudioSessionStatus.Starting, coordinator.stats.value.status)
         source.emitStarted()
+        source.emitWarmup()
         source.emitSine(durationSec = 0.05, amplitude = 0.1)
 
         val samplesAfterAutoResume = coordinator.snapshot.value.graphSamples
