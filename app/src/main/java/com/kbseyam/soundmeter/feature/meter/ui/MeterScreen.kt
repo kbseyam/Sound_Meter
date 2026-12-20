@@ -35,7 +35,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,10 +74,12 @@ import com.kbseyam.soundmeter.core.ui.theme.SoundLevelBand
 import com.kbseyam.soundmeter.core.ui.theme.SoundMeterReadoutTextStyles
 import com.kbseyam.soundmeter.core.ui.theme.SoundMeterTheme
 import com.kbseyam.soundmeter.feature.meter.domain.MicPermissionState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlin.time.Duration.Companion.milliseconds
 
 private val FLOATING_TOOLBAR_CLEARANCE = 88.dp
 private val VERTICAL_TOOLBAR_CLEARANCE = 76.dp
@@ -82,12 +88,12 @@ private val SHORT_CHROME_HEIGHT_BREAKPOINT = 500.dp
 private val SHORT_COLUMN_HEIGHT_BREAKPOINT = 520.dp
 private val COMPACT_SCROLL_GAUGE_HEIGHT = 220.dp
 private val COMPACT_SCROLL_GRAPH_HEIGHT = 168.dp
+private val STARTING_OVERLAY_DELAY = 500.milliseconds
 
-private enum class MeterScreenMode {
-    PERMISSION,
+private enum class MeterOverlayKind {
+    NONE,
     LOADING,
     ERROR,
-    METER,
 }
 
 /**
@@ -128,15 +134,34 @@ fun MeterScreen(
         }
     }
 
-    val screenMode = when {
-        uiState.permissionState != MicPermissionState.GRANTED -> MeterScreenMode.PERMISSION
-        uiState.status is AudioSessionStatus.Starting ||
-            uiState.status is AudioSessionStatus.Retrying -> MeterScreenMode.LOADING
-        uiState.status is AudioSessionStatus.Error -> MeterScreenMode.ERROR
-        else -> MeterScreenMode.METER
+    val hasPermission = uiState.permissionState == MicPermissionState.GRANTED
+    val isStarting = hasPermission && uiState.status is AudioSessionStatus.Starting
+    val isRetrying = hasPermission && uiState.status is AudioSessionStatus.Retrying
+
+    // Debounce transient Starting states (resume, auto-resume, cold start) so fast
+    // AudioRecord startups never flash the loading card or top bar badge. Keep sticky
+    // across Retrying -> Starting so multi-attempt retries never flicker off and back on.
+    var showStartingLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(isStarting, isRetrying) {
+        when {
+            isRetrying -> showStartingLoading = true
+            isStarting && !showStartingLoading -> {
+                delay(STARTING_OVERLAY_DELAY)
+                showStartingLoading = true
+            }
+            !isStarting -> showStartingLoading = false
+        }
     }
 
-    val canControlPlayback = uiState.permissionState == MicPermissionState.GRANTED
+    val showLoadingOverlay = isRetrying || (isStarting && showStartingLoading)
+    val showErrorOverlay = hasPermission && uiState.status is AudioSessionStatus.Error
+    val overlayKind = when {
+        !hasPermission -> MeterOverlayKind.NONE
+        showLoadingOverlay -> MeterOverlayKind.LOADING
+        showErrorOverlay -> MeterOverlayKind.ERROR
+        else -> MeterOverlayKind.NONE
+    }
+
     val canReset = uiState.hasData || uiState.elapsedActiveMs > 0L
 
     val motionScheme = MaterialTheme.motionScheme
@@ -167,6 +192,7 @@ fun MeterScreen(
                     uiState = uiState,
                     formatter = formatter,
                     compact = isShortChrome,
+                    showStartingBadge = showLoadingOverlay,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(
@@ -181,7 +207,7 @@ fun MeterScreen(
                         .weight(1f),
                 ) {
                     AnimatedContent(
-                        targetState = screenMode,
+                        targetState = hasPermission,
                         transitionSpec = {
                             (fadeIn(motionScheme.defaultEffectsSpec()) +
                                 scaleIn(
@@ -189,140 +215,32 @@ fun MeterScreen(
                                     animationSpec = motionScheme.fastSpatialSpec(),
                                 )) togetherWith fadeOut(motionScheme.fastEffectsSpec())
                         },
-                        label = "meter_screen_mode",
+                        label = "meter_permission_switch",
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(
                                 end = if (useVerticalToolbar) VERTICAL_TOOLBAR_CLEARANCE else 0.dp,
                             ),
-                    ) { mode ->
-                        when (mode) {
-                            MeterScreenMode.PERMISSION -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(bottom = bottomContentPadding),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    MicPermissionCard(
-                                        permissionState = uiState.permissionState,
-                                        onGrantPermission = permissionActions.requestPermission,
-                                        onOpenAppSettings = permissionActions.openAppSettings,
-                                        compact = isShortChrome,
-                                    )
-                                }
+                    ) { granted ->
+                        if (!granted) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(bottom = bottomContentPadding),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                MicPermissionCard(
+                                    permissionState = uiState.permissionState,
+                                    onGrantPermission = permissionActions.requestPermission,
+                                    onOpenAppSettings = permissionActions.openAppSettings,
+                                    compact = isShortChrome,
+                                )
                             }
-
-                            MeterScreenMode.LOADING -> {
-                                val title = when (uiState.status) {
-                                    is AudioSessionStatus.Retrying ->
-                                        stringResource(R.string.status_retrying_title)
-                                    else ->
-                                        stringResource(R.string.status_starting_title)
-                                }
-                                val body = when (val status = uiState.status) {
-                                    is AudioSessionStatus.Retrying -> stringResource(
-                                        R.string.status_retrying_body,
-                                        isolateLtr(formatter.formatInt(status.attempt)),
-                                        isolateLtr(formatter.formatInt(status.maxAttempts)),
-                                    )
-                                    else -> stringResource(R.string.status_starting_body)
-                                }
-                                if (uiState.hasData) {
-                                    Box(modifier = Modifier.fillMaxSize()) {
-                                        MeterLiveContent(
-                                            uiState = uiState,
-                                            snapshot = snapshot,
-                                            formatter = formatter,
-                                            isWide = isWide,
-                                            isShortCompactColumn = isShortCompactColumn,
-                                            isCompactStats = isShortChrome,
-                                            isDimmed = true,
-                                            bottomPadding = bottomContentPadding,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .verticalScroll(rememberScrollState())
-                                                .padding(horizontal = 8.dp)
-                                                .padding(bottom = bottomContentPadding),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            MicLoadingCard(
-                                                title = title,
-                                                body = body,
-                                                compact = isShortChrome,
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(bottom = bottomContentPadding),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        MicLoadingCard(
-                                            title = title,
-                                            body = body,
-                                            compact = isShortChrome,
-                                        )
-                                    }
-                                }
-                            }
-
-                            MeterScreenMode.ERROR -> {
-                                val errorReason = (uiState.status as? AudioSessionStatus.Error)?.reason
-                                    ?: AudioErrorReason.INITIALIZATION_FAILED
-                                if (uiState.hasData) {
-                                    Box(modifier = Modifier.fillMaxSize()) {
-                                        MeterLiveContent(
-                                            uiState = uiState,
-                                            snapshot = snapshot,
-                                            formatter = formatter,
-                                            isWide = isWide,
-                                            isShortCompactColumn = isShortCompactColumn,
-                                            isCompactStats = isShortChrome,
-                                            isDimmed = true,
-                                            bottomPadding = bottomContentPadding,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .verticalScroll(rememberScrollState())
-                                                .padding(horizontal = 8.dp)
-                                                .padding(bottom = bottomContentPadding),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            MicErrorCard(
-                                                reason = errorReason,
-                                                onRetry = onRetry,
-                                                compact = isShortChrome,
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(bottom = bottomContentPadding),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        MicErrorCard(
-                                            reason = errorReason,
-                                            onRetry = onRetry,
-                                            compact = isShortChrome,
-                                        )
-                                    }
-                                }
-                            }
-
-                            MeterScreenMode.METER -> {
+                        } else {
+                            // Keep a single MeterLiveContent mounted while permission is granted
+                            // so overlays animate cleanly without tearing down/remounting Canvas.
+                            Box(modifier = Modifier.fillMaxSize()) {
                                 MeterLiveContent(
                                     uiState = uiState,
                                     snapshot = snapshot,
@@ -330,10 +248,83 @@ fun MeterScreen(
                                     isWide = isWide,
                                     isShortCompactColumn = isShortCompactColumn,
                                     isCompactStats = isShortChrome,
-                                    isDimmed = uiState.isPaused,
+                                    isDimmed = uiState.isPaused || overlayKind != MeterOverlayKind.NONE,
                                     bottomPadding = bottomContentPadding,
                                     modifier = Modifier.fillMaxSize(),
                                 )
+
+                                AnimatedContent(
+                                    targetState = overlayKind,
+                                    transitionSpec = {
+                                        if (targetState == MeterOverlayKind.NONE) {
+                                            fadeIn(motionScheme.fastEffectsSpec()) togetherWith
+                                                fadeOut(motionScheme.fastEffectsSpec())
+                                        } else {
+                                            (fadeIn(motionScheme.defaultEffectsSpec()) +
+                                                scaleIn(
+                                                    initialScale = 0.96f,
+                                                    animationSpec = motionScheme.fastSpatialSpec(),
+                                                )) togetherWith fadeOut(motionScheme.fastEffectsSpec())
+                                        }
+                                    },
+                                    label = "meter_status_overlay",
+                                    modifier = Modifier.fillMaxSize(),
+                                ) { overlay ->
+                                    when (overlay) {
+                                        MeterOverlayKind.NONE -> Unit
+
+                                        MeterOverlayKind.LOADING -> {
+                                            val title = when (uiState.status) {
+                                                is AudioSessionStatus.Retrying ->
+                                                    stringResource(R.string.status_retrying_title)
+                                                else ->
+                                                    stringResource(R.string.status_starting_title)
+                                            }
+                                            val body = when (val status = uiState.status) {
+                                                is AudioSessionStatus.Retrying -> stringResource(
+                                                    R.string.status_retrying_body,
+                                                    isolateLtr(formatter.formatInt(status.attempt)),
+                                                    isolateLtr(formatter.formatInt(status.maxAttempts)),
+                                                )
+                                                else -> stringResource(R.string.status_starting_body)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .verticalScroll(rememberScrollState())
+                                                    .padding(horizontal = 8.dp)
+                                                    .padding(bottom = bottomContentPadding),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                MicLoadingCard(
+                                                    title = title,
+                                                    body = body,
+                                                    compact = isShortChrome,
+                                                )
+                                            }
+                                        }
+
+                                        MeterOverlayKind.ERROR -> {
+                                            val errorReason =
+                                                (uiState.status as? AudioSessionStatus.Error)?.reason
+                                                    ?: AudioErrorReason.INITIALIZATION_FAILED
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .verticalScroll(rememberScrollState())
+                                                    .padding(horizontal = 8.dp)
+                                                    .padding(bottom = bottomContentPadding),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                MicErrorCard(
+                                                    reason = errorReason,
+                                                    onRetry = onRetry,
+                                                    compact = isShortChrome,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -341,7 +332,7 @@ fun MeterScreen(
                     if (useVerticalToolbar) {
                         MeterEndToolbar(
                             isManuallyPaused = uiState.isManuallyPaused,
-                            canControlPlayback = canControlPlayback,
+                            canControlPlayback = hasPermission,
                             canReset = canReset,
                             onTogglePause = onTogglePause,
                             onReset = onReset,
@@ -353,7 +344,7 @@ fun MeterScreen(
                     } else {
                         MeterBottomToolbar(
                             isManuallyPaused = uiState.isManuallyPaused,
-                            canControlPlayback = canControlPlayback,
+                            canControlPlayback = hasPermission,
                             canReset = canReset,
                             onTogglePause = onTogglePause,
                             onReset = onReset,
@@ -524,6 +515,7 @@ private fun MeterTopBar(
     uiState: MeterUiState,
     formatter: MeterFormatter,
     compact: Boolean,
+    showStartingBadge: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val unit = stringResource(R.string.unit_db)
@@ -534,7 +526,27 @@ private fun MeterTopBar(
         ResponseMode.SLOW -> stringResource(R.string.mode_slow)
     }
 
-    val (label, dotColor, containerColor, contentColor) = resolveStatusBadgeStyle(uiState)
+    val lastStableBadgeHolder = remember { object { var value: StatusBadgeStyle? = null } }
+    val resolvedBadge = resolveStatusBadgeStyle(uiState, showStartingBadge = showStartingBadge)
+    val isStableGrantedBadge = uiState.permissionState == MicPermissionState.GRANTED &&
+        AutoPauseReason.PERMISSION_MISSING !in uiState.activeAutoPauseReasons &&
+        uiState.status !is AudioSessionStatus.Starting &&
+        uiState.status !is AudioSessionStatus.Retrying &&
+        uiState.status !is AudioSessionStatus.Error
+    if (uiState.permissionState != MicPermissionState.GRANTED) {
+        lastStableBadgeHolder.value = null
+    } else if (isStableGrantedBadge) {
+        lastStableBadgeHolder.value = resolvedBadge
+    }
+    val (label, dotColor, containerColor, contentColor) =
+        if (uiState.permissionState == MicPermissionState.GRANTED &&
+            uiState.status is AudioSessionStatus.Starting &&
+            !showStartingBadge
+        ) {
+            lastStableBadgeHolder.value ?: resolvedBadge
+        } else {
+            resolvedBadge
+        }
 
     val metadataPills: @Composable () -> Unit = {
         // Active-only Session Timer (~1 Hz on slow path).
@@ -688,7 +700,10 @@ private data class StatusBadgeStyle(
 )
 
 @Composable
-private fun resolveStatusBadgeStyle(uiState: MeterUiState): StatusBadgeStyle {
+private fun resolveStatusBadgeStyle(
+    uiState: MeterUiState,
+    showStartingBadge: Boolean,
+): StatusBadgeStyle {
     val colorScheme = MaterialTheme.colorScheme
     val soundColors = SoundMeterTheme.soundLevelColors
 
@@ -729,8 +744,8 @@ private fun resolveStatusBadgeStyle(uiState: MeterUiState): StatusBadgeStyle {
             containerColor = colorScheme.errorContainer,
             contentColor = colorScheme.onErrorContainer,
         )
-        uiState.status is AudioSessionStatus.Starting ||
-            uiState.status is AudioSessionStatus.Retrying -> StatusBadgeStyle(
+        uiState.status is AudioSessionStatus.Retrying ||
+            (uiState.status is AudioSessionStatus.Starting && showStartingBadge) -> StatusBadgeStyle(
             label = stringResource(R.string.status_starting_title),
             dotColor = colorScheme.primary,
             containerColor = colorScheme.primaryContainer,
