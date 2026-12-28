@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -63,8 +64,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -93,6 +96,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -205,6 +209,10 @@ fun MeterScreen(
     val isShortChrome = availableHeight < SHORT_CHROME_HEIGHT_BREAKPOINT
     val useVerticalToolbar = isWide && isShortChrome
     val isShortCompactColumn = !isWide && availableHeight < SHORT_COLUMN_HEIGHT_BREAKPOINT
+    val contentAvailableWidth = (availableWidth - 32.dp).coerceAtLeast(0.dp)
+    val maxStatusBadgeWidth = (contentAvailableWidth * 0.64f).coerceIn(120.dp, 240.dp)
+    val useSingleRowTopBar = isShortChrome &&
+        availableWidth >= WIDE_WIDTH_BREAKPOINT * density.fontScale.coerceAtLeast(1f)
     val bottomContentPadding = bottomInset + if (useVerticalToolbar) 12.dp else FLOATING_TOOLBAR_CLEARANCE
     val contentEndPadding = endInset + 16.dp + if (useVerticalToolbar) VERTICAL_TOOLBAR_CLEARANCE else 0.dp
     val contentStartPadding = startInset + 16.dp
@@ -218,6 +226,8 @@ fun MeterScreen(
             uiState = uiState,
             formatter = formatter,
             compact = isShortChrome,
+            singleRow = useSingleRowTopBar,
+            maxBadgeWidth = maxStatusBadgeWidth,
             showStartingBadge = showLoadingOverlay,
             modifier = Modifier
                 .fillMaxWidth()
@@ -560,6 +570,8 @@ private fun MeterTopBar(
     compact: Boolean,
     showStartingBadge: Boolean,
     modifier: Modifier = Modifier,
+    singleRow: Boolean = compact,
+    maxBadgeWidth: Dp = 200.dp,
 ) {
     val unit = stringResource(R.string.unit_db)
     val timerText = formatter.formatElapsedTime(uiState.elapsedActiveMs)
@@ -593,42 +605,40 @@ private fun MeterTopBar(
             resolvedBadge
         }
 
-    val metadataPills: @Composable () -> Unit = {
+    val metadataItems: @Composable () -> Unit = {
         // Active-only Session Timer (~1 Hz on slow path).
-        Surface(
-            shape = MaterialTheme.shapes.full,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.clearAndSetSemantics {
-                contentDescription = timerDescription
-            },
+        Row(
+            modifier = Modifier
+                .padding(vertical = 2.dp)
+                .clearAndSetSemantics {
+                    contentDescription = timerDescription
+                },
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_timer_24),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = timerText,
-                    style = SoundMeterReadoutTextStyles.sessionTimer,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-            }
+            Icon(
+                painter = painterResource(R.drawable.ic_timer_24),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = timerText,
+                style = SoundMeterReadoutTextStyles.sessionTimer,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
-        // Response mode badge (Fast / Slow).
-        MetadataPill(text = modeLabel)
+        // Response mode label (Fast / Slow) rendered as plain passive metadata.
+        MetadataText(text = modeLabel)
 
-        // Calibration badge shown only when non-zero.
+        // Calibration label shown only when non-zero.
         if (abs(uiState.calibrationOffsetDb) >= 0.05f) {
             val calFormatted = formatter.formatCalibrationOffset(uiState.calibrationOffsetDb, unit)
-            MetadataPill(
+            MetadataText(
                 text = stringResource(R.string.calibration_badge, calFormatted),
                 useTabularFigures = true,
             )
@@ -650,7 +660,9 @@ private fun MeterTopBar(
         Surface(
             shape = MaterialTheme.shapes.full,
             color = containerColor,
-            modifier = Modifier.semantics(mergeDescendants = true) {},
+            modifier = Modifier
+                .widthIn(max = maxBadgeWidth)
+                .semantics(mergeDescendants = true) {},
         ) {
             AnimatedContent(
                 targetState = badgeState,
@@ -687,13 +699,16 @@ private fun MeterTopBar(
                         style = MaterialTheme.typography.labelMediumEmphasized,
                         color = state.contentColor,
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                 }
             }
         }
     }
 
-    if (compact) {
+    if (singleRow) {
         Row(
             modifier = modifier,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -704,15 +719,17 @@ private fun MeterTopBar(
                 style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 180.dp),
             )
 
             FlowRow(
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                metadataPills()
+                metadataItems()
             }
 
             statusBadge()
@@ -720,37 +737,42 @@ private fun MeterTopBar(
     } else {
         Column(
             modifier = modifier,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    style = if (compact) {
+                        MaterialTheme.typography.titleMediumEmphasized
+                    } else {
+                        MaterialTheme.typography.titleLargeEmphasized
+                    },
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f),
                 )
 
                 statusBadge()
             }
 
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                metadataPills()
+                metadataItems()
             }
         }
     }
 }
 
 @Composable
-private fun MetadataPill(
+private fun MetadataText(
     text: String,
     modifier: Modifier = Modifier,
     useTabularFigures: Boolean = false,
@@ -760,19 +782,15 @@ private fun MetadataPill(
     } else {
         MaterialTheme.typography.labelMedium
     }
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.full,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Text(
-            text = text,
-            style = textStyle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-        )
-    }
+    Text(
+        text = text,
+        style = textStyle,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(vertical = 2.dp),
+    )
 }
 
 private data class StatusBadgeStyle(
@@ -949,7 +967,7 @@ private fun StatCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    horizontal = if (compact) 8.dp else 12.dp,
+                    horizontal = 8.dp,
                     vertical = if (compact) 6.dp else 10.dp,
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -959,32 +977,67 @@ private fun StatCard(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
-            // Keep numeric value and Latin `dB` unit ordered left-to-right even inside Arabic RTL.
+            // Keep numeric value and Latin `dB` unit ordered left-to-right even inside Arabic RTL,
+            // scaling down slightly on narrow/large-font layouts instead of clipping horizontally.
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(
-                        text = numericText,
-                        style = if (compact) {
-                            SoundMeterReadoutTextStyles.peakHoldValue
-                        } else {
-                            SoundMeterReadoutTextStyles.statValue
-                        },
-                        color = valueColor.copy(alpha = if (isDimmed) 0.6f else 1f),
-                        maxLines = 1,
-                    )
-                    if (hasValue) {
-                        Text(
-                            text = unit,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDimmed) 0.5f else 0.8f),
-                            maxLines = 1,
-                            modifier = Modifier.padding(bottom = if (compact) 2.dp else 3.dp),
-                        )
+                Layout(
+                    content = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = numericText,
+                                style = if (compact) {
+                                    SoundMeterReadoutTextStyles.peakHoldValue
+                                } else {
+                                    SoundMeterReadoutTextStyles.statValue
+                                },
+                                color = valueColor.copy(alpha = if (isDimmed) 0.6f else 1f),
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.alignByBaseline(),
+                            )
+                            if (hasValue) {
+                                Text(
+                                    text = unit,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                        alpha = if (isDimmed) 0.5f else 0.8f,
+                                    ),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.alignByBaseline(),
+                                )
+                            }
+                        }
+                    },
+                ) { measurables, constraints ->
+                    val placeable = measurables[0].measure(Constraints())
+                    val maxWidth = constraints.maxWidth
+                    val scale = if (constraints.hasBoundedWidth && placeable.width > maxWidth && placeable.width > 0) {
+                        (maxWidth.toFloat() / placeable.width.toFloat()).coerceIn(0.6f, 1f)
+                    } else {
+                        1f
+                    }
+                    val layoutWidth = if (constraints.hasBoundedWidth) {
+                        minOf(placeable.width, maxWidth)
+                    } else {
+                        placeable.width
+                    }
+                    val layoutHeight = (placeable.height * scale).roundToInt()
+                    layout(layoutWidth, layoutHeight) {
+                        placeable.placeWithLayer(
+                            x = ((layoutWidth - placeable.width) / 2f).roundToInt(),
+                            y = ((layoutHeight - placeable.height) / 2f).roundToInt(),
+                        ) {
+                            scaleX = scale
+                            scaleY = scale
+                        }
                     }
                 }
             }
@@ -1159,9 +1212,9 @@ private fun MeterBottomToolbar(
                     label = "meter_bottom_toggle_icon",
                 )
             },
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
             modifier = Modifier
-                .height(48.dp)
+                .heightIn(min = 48.dp)
                 .semantics {
                     contentDescription = toggleContentDesc
                     stateDescription = stateDescriptionText
@@ -1180,6 +1233,8 @@ private fun MeterBottomToolbar(
                     text = label,
                     style = MaterialTheme.typography.labelLargeEmphasized,
                     maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -1544,6 +1599,114 @@ private fun MeterScreenErrorPreview() {
                 status = AudioSessionStatus.Error(AudioErrorReason.INITIALIZATION_FAILED),
                 permissionState = MicPermissionState.GRANTED,
             ),
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+private val previewLongTopBarState = previewLiveState.copy(
+    status = AudioSessionStatus.PausedAuto(setOf(AutoPauseReason.APP_BACKGROUNDED)),
+    activeAutoPauseReasons = setOf(AutoPauseReason.APP_BACKGROUNDED),
+    elapsedActiveMs = 4_984_000L,
+    calibrationOffsetDb = -20f,
+)
+
+@Preview(
+    name = "Meter TopBar — Compact 360dp EN (1.3x)",
+    showBackground = true,
+    widthDp = 360,
+    heightDp = 420,
+    fontScale = 1.3f,
+)
+@Composable
+private fun MeterTopBarCompactEnPreview() {
+    val snapshot = rememberPreviewSnapshotFlow()
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = previewLongTopBarState,
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Meter TopBar — Compact 360dp AR (1.3x)",
+    locale = "ar",
+    showBackground = true,
+    widthDp = 360,
+    heightDp = 420,
+    fontScale = 1.3f,
+)
+@Composable
+private fun MeterTopBarCompactArPreview() {
+    val snapshot = rememberPreviewSnapshotFlow()
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = previewLongTopBarState,
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+private val previewMaxValuesState = previewLiveState.copy(
+    minDb = 100.4f,
+    avgDb = 112.8f,
+    maxDb = 120.0f,
+    showDecimal = true,
+)
+
+@Preview(
+    name = "Meter Live — Compact 360dp EN (1.3x)",
+    showBackground = true,
+    widthDp = 360,
+    heightDp = 760,
+    fontScale = 1.3f,
+)
+@Composable
+private fun MeterLiveCompactEnPreview() {
+    val snapshot = rememberPreviewSnapshotFlow(currentDb = 118.6f, peakHoldDb = 120.0f)
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = previewMaxValuesState,
+            snapshot = snapshot,
+            onTogglePause = {},
+            onReset = {},
+            onRetry = {},
+            onPermissionStateChanged = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Meter Live — Compact 360dp AR (1.3x)",
+    locale = "ar",
+    showBackground = true,
+    widthDp = 360,
+    heightDp = 760,
+    fontScale = 1.3f,
+)
+@Composable
+private fun MeterLiveCompactArPreview() {
+    val snapshot = rememberPreviewSnapshotFlow(currentDb = 118.6f, peakHoldDb = 120.0f)
+    SoundMeterTheme(darkTheme = false) {
+        MeterScreen(
+            uiState = previewMaxValuesState,
             snapshot = snapshot,
             onTogglePause = {},
             onReset = {},
