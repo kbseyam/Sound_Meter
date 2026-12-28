@@ -666,7 +666,7 @@ private fun MeasurementAndCalibrationGroup(
         }
     }
 
-    // 2. Calibration offset (ScrollField + Reset to 0 dB + helper note)
+    // 2. Calibration offset (header + description, ScrollField, Reset to 0 dB)
     val resetButtonCd = stringResource(R.string.cd_calibration_reset, zeroCalibrationLabel)
     val fieldDescriptionProvider = remember(calibrationOptions, calibrationStepDb, unitDb, formatter, resources) {
         { index: Int ->
@@ -685,9 +685,9 @@ private fun MeasurementAndCalibrationGroup(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = stringResource(R.string.settings_calibration_title),
-                style = MaterialTheme.typography.titleMedium,
+            SettingsOptionHeader(
+                title = stringResource(R.string.settings_calibration_title),
+                supporting = stringResource(R.string.settings_calibration_helper),
             )
 
             SettingsScrollField(
@@ -719,12 +719,6 @@ private fun MeasurementAndCalibrationGroup(
                     )
                 }
             }
-
-            Text(
-                text = stringResource(R.string.settings_calibration_helper),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
