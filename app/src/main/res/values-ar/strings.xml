@@ -107,8 +107,6 @@
     <string name="settings_keep_screen_on_supporting">منع الشاشة من الإطفاء أثناء القياس.</string>
 
     <!-- Appearance -->
-    <string name="settings_theme_title">المظهر</string>
-    <string name="settings_theme_supporting">تتكيّف الألوان تلقائيًا مع ألوان خلفية جهازك.</string>
     <string name="settings_theme_system">النظام</string>
     <string name="settings_theme_light">فاتح</string>
     <string name="settings_theme_dark">داكن</string>
