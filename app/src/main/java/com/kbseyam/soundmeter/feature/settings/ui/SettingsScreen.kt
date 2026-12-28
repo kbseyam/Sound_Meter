@@ -1,12 +1,22 @@
 package com.kbseyam.soundmeter.feature.settings.ui
 
 import android.content.res.Configuration
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -20,12 +30,14 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +45,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollFieldDefaults
 import androidx.compose.material3.ScrollFieldState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberScrollFieldState
@@ -51,9 +64,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +87,8 @@ import com.kbseyam.soundmeter.core.ui.components.ExpressiveChoiceButtonGroup
 import com.kbseyam.soundmeter.core.ui.components.ExpressiveScrollField
 import com.kbseyam.soundmeter.core.ui.components.ExpressiveSegmentedListItem
 import com.kbseyam.soundmeter.core.ui.components.ExpressiveSwitch
+import com.kbseyam.soundmeter.core.ui.components.ExpressiveTooltipBox
+import com.kbseyam.soundmeter.core.ui.components.ExpressiveTooltipPosition
 import com.kbseyam.soundmeter.core.ui.theme.SoundMeterTheme
 import com.kbseyam.soundmeter.core.ui.theme.withTabularFigures
 import kotlinx.coroutines.Job
@@ -83,11 +100,6 @@ private val SETTINGS_MAX_CONTENT_WIDTH = 640.dp
 private val SCROLL_FIELD_WIDTH = 112.dp
 private val SEGMENTED_ITEM_GAP = 2.dp
 private val THEME_MODE_ORDER = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK)
-
-private const val KEY_MEASUREMENT_SECTION = "measurement_section"
-private const val KEY_DISPLAY_SECTION = "display_section"
-private const val KEY_APPEARANCE_SECTION = "appearance_section"
-private const val CONTENT_TYPE_SECTION = "settings_section"
 
 /**
  * Coordinates a [ScrollFieldState] with an external persisted index (`DataStore`) without
@@ -222,7 +234,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val listState = rememberLazyListState()
+    val scrollState = rememberScrollState()
     val formatter = rememberSettingsFormatter()
     val haptics = LocalHapticFeedback.current
     val layoutDirection = LocalLayoutDirection.current
@@ -341,6 +353,19 @@ fun SettingsScreen(
         maxDurationCd,
     )
 
+    val scaffoldInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val density = LocalDensity.current
+    val horizontalInsets = scaffoldInsets.asPaddingValues()
+    val windowWidthDp = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val availableContentWidth = (
+        windowWidthDp -
+            horizontalInsets.calculateStartPadding(layoutDirection) -
+            horizontalInsets.calculateEndPadding(layoutDirection) -
+            32.dp
+        ).coerceAtLeast(0.dp)
+    val innerCardWidth = (minOf(availableContentWidth, SETTINGS_MAX_CONTENT_WIDTH) - 32.dp).coerceAtLeast(0.dp)
+    val stackCompactControls = innerCardWidth < 340.dp || density.fontScale >= 1.3f
+
     Scaffold(
         modifier = modifier
             .fillMaxSize()
@@ -355,11 +380,20 @@ fun SettingsScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_arrow_back_24),
-                            contentDescription = stringResource(R.string.cd_back),
-                        )
+                    val backLabel = stringResource(R.string.cd_back)
+                    ExpressiveTooltipBox(
+                        tooltipText = backLabel,
+                        anchorPosition = ExpressiveTooltipPosition.Below,
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_arrow_back_24),
+                                contentDescription = backLabel,
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -370,7 +404,7 @@ fun SettingsScreen(
             )
         },
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
+        contentWindowInsets = scaffoldInsets,
     ) { innerPadding ->
         val contentPadding = PaddingValues(
             start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
@@ -379,71 +413,68 @@ fun SettingsScreen(
             bottom = innerPadding.calculateBottomPadding() + 28.dp,
         )
 
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .consumeWindowInsets(innerPadding),
-            state = listState,
-            contentPadding = contentPadding,
+                .consumeWindowInsets(innerPadding)
+                .verticalScroll(scrollState)
+                .padding(contentPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            item(key = KEY_MEASUREMENT_SECTION, contentType = CONTENT_TYPE_SECTION) {
-                SettingsSection(
-                    title = stringResource(R.string.settings_section_measurement),
-                    modifier = Modifier
-                        .widthIn(max = SETTINGS_MAX_CONTENT_WIDTH)
-                        .fillMaxWidth(),
-                ) {
-                    MeasurementAndCalibrationGroup(
-                        responseMode = uiState.settings.responseMode,
-                        onResponseModeSelected = onResponseModeSelected,
-                        calibrationOptions = calibrationOptions,
-                        calibrationStepDb = uiState.calibrationStepDb,
-                        calibrationController = calibrationController,
-                        currentCalibrationLabel = currentCalibrationLabel,
-                        zeroCalibrationLabel = zeroCalibrationLabel,
-                        unitDb = unitDb,
-                        calibrationWheelCd = calibrationWheelCd,
-                        isCalibrationAtZero = uiState.isCalibrationAtZero,
-                        onResetCalibration = onResetCalibrationClick,
-                        formatter = formatter,
-                    )
-                }
+            SettingsSection(
+                title = stringResource(R.string.settings_section_measurement),
+                modifier = Modifier
+                    .widthIn(max = SETTINGS_MAX_CONTENT_WIDTH)
+                    .fillMaxWidth(),
+            ) {
+                MeasurementAndCalibrationGroup(
+                    responseMode = uiState.settings.responseMode,
+                    onResponseModeSelected = onResponseModeSelected,
+                    calibrationOptions = calibrationOptions,
+                    calibrationStepDb = uiState.calibrationStepDb,
+                    calibrationController = calibrationController,
+                    currentCalibrationLabel = currentCalibrationLabel,
+                    zeroCalibrationLabel = zeroCalibrationLabel,
+                    unitDb = unitDb,
+                    calibrationWheelCd = calibrationWheelCd,
+                    isCalibrationAtZero = uiState.isCalibrationAtZero,
+                    onResetCalibration = onResetCalibrationClick,
+                    stackControls = stackCompactControls,
+                    formatter = formatter,
+                )
             }
 
-            item(key = KEY_DISPLAY_SECTION, contentType = CONTENT_TYPE_SECTION) {
-                SettingsSection(
-                    title = stringResource(R.string.settings_section_display),
-                    modifier = Modifier
-                        .widthIn(max = SETTINGS_MAX_CONTENT_WIDTH)
-                        .fillMaxWidth(),
-                ) {
-                    DisplayAndGraphGroup(
-                        durationOptions = durationOptions,
-                        durationController = durationController,
-                        durationWheelCd = durationWheelCd,
-                        showDecimal = uiState.settings.showDecimal,
-                        onShowDecimalChanged = onShowDecimalChanged,
-                        keepScreenOn = uiState.settings.keepScreenOn,
-                        onToggleKeepScreenOn = onToggleKeepScreenOn,
-                        formatter = formatter,
-                    )
-                }
+            SettingsSection(
+                title = stringResource(R.string.settings_section_display),
+                modifier = Modifier
+                    .widthIn(max = SETTINGS_MAX_CONTENT_WIDTH)
+                    .fillMaxWidth(),
+            ) {
+                DisplayAndGraphGroup(
+                    durationOptions = durationOptions,
+                    durationController = durationController,
+                    durationWheelCd = durationWheelCd,
+                    showDecimal = uiState.settings.showDecimal,
+                    onShowDecimalChanged = onShowDecimalChanged,
+                    keepScreenOn = uiState.settings.keepScreenOn,
+                    onToggleKeepScreenOn = onToggleKeepScreenOn,
+                    stackControls = stackCompactControls,
+                    formatter = formatter,
+                )
             }
 
-            item(key = KEY_APPEARANCE_SECTION, contentType = CONTENT_TYPE_SECTION) {
-                SettingsSection(
-                    title = stringResource(R.string.settings_section_appearance),
-                    modifier = Modifier
-                        .widthIn(max = SETTINGS_MAX_CONTENT_WIDTH)
-                        .fillMaxWidth(),
-                ) {
-                    AppearanceGroup(
-                        themeMode = uiState.settings.themeMode,
-                        onThemeModeSelected = onThemeModeSelected,
-                    )
-                }
+            SettingsSection(
+                title = stringResource(R.string.settings_section_appearance),
+                modifier = Modifier
+                    .widthIn(max = SETTINGS_MAX_CONTENT_WIDTH)
+                    .fillMaxWidth(),
+            ) {
+                AppearanceGroup(
+                    themeMode = uiState.settings.themeMode,
+                    onThemeModeSelected = onThemeModeSelected,
+                    compactButtons = stackCompactControls,
+                )
             }
         }
     }
@@ -486,6 +517,7 @@ private fun MeasurementAndCalibrationGroup(
     calibrationWheelCd: String,
     isCalibrationAtZero: Boolean,
     onResetCalibration: () -> Unit,
+    stackControls: Boolean,
     formatter: SettingsFormatter,
 ) {
     val resources = LocalResources.current
@@ -555,6 +587,27 @@ private fun MeasurementAndCalibrationGroup(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     )
 
+    val badgeColorSpec = MaterialTheme.motionScheme.fastEffectsSpec<androidx.compose.ui.graphics.Color>()
+    val badgeSizeSpec = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntSize>()
+    val badgeContainerColor by animateColorAsState(
+        targetValue = if (isCalibrationAtZero) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        },
+        animationSpec = badgeColorSpec,
+        label = "calibration_badge_container",
+    )
+    val badgeContentColor by animateColorAsState(
+        targetValue = if (isCalibrationAtZero) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        },
+        animationSpec = badgeColorSpec,
+        label = "calibration_badge_content",
+    )
+
     ExpressiveSegmentedListItem(
         index = 1,
         count = 2,
@@ -581,35 +634,32 @@ private fun MeasurementAndCalibrationGroup(
                     )
                     Surface(
                         shape = MaterialTheme.shapes.full,
-                        color = if (isCalibrationAtZero) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        },
+                        color = badgeContainerColor,
+                        modifier = Modifier.animateContentSize(animationSpec = badgeSizeSpec),
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Text(
                                 text = currentCalibrationLabel,
                                 style = MaterialTheme.typography.labelLargeEmphasized.withTabularFigures(),
-                                color = if (isCalibrationAtZero) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                },
+                                color = badgeContentColor,
+                                maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                             )
                         }
                     }
-                    FilledTonalButton(
-                        onClick = onResetCalibration,
-                        enabled = !isCalibrationAtZero,
-                        modifier = Modifier.semantics { contentDescription = resetButtonCd },
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_calibration_reset, zeroCalibrationLabel),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (!stackControls) {
+                        FilledTonalButton(
+                            onClick = onResetCalibration,
+                            shapes = ButtonDefaults.shapes(),
+                            enabled = !isCalibrationAtZero,
+                            modifier = Modifier.semantics { contentDescription = resetButtonCd },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_calibration_reset, zeroCalibrationLabel),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
 
@@ -647,6 +697,23 @@ private fun MeasurementAndCalibrationGroup(
                 )
             }
 
+            if (stackControls) {
+                FilledTonalButton(
+                    onClick = onResetCalibration,
+                    shapes = ButtonDefaults.shapes(),
+                    enabled = !isCalibrationAtZero,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = resetButtonCd },
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_calibration_reset, zeroCalibrationLabel),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
             Text(
                 text = stringResource(R.string.settings_calibration_helper),
                 style = MaterialTheme.typography.bodySmall,
@@ -665,9 +732,11 @@ private fun DisplayAndGraphGroup(
     onShowDecimalChanged: (Boolean) -> Unit,
     keepScreenOn: Boolean,
     onToggleKeepScreenOn: (Boolean) -> Unit,
+    stackControls: Boolean,
     formatter: SettingsFormatter,
 ) {
     val resources = LocalResources.current
+    val motionScheme = MaterialTheme.motionScheme
     val itemColors = ListItemDefaults.segmentedColors(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     )
@@ -684,6 +753,38 @@ private fun DisplayAndGraphGroup(
             )
         }
     }
+    val durationWheel: @Composable () -> Unit = {
+        ExpressiveScrollField(
+            state = durationController.state,
+            contentDescription = durationWheelCd,
+            fieldAccessibilityDescription = durationA11yProvider,
+            modifier = Modifier
+                .width(SCROLL_FIELD_WIDTH)
+                .height(ScrollFieldDefaults.ScrollFieldHeight),
+            colors = scrollFieldColors,
+            selectionAnimationSpec = ScrollFieldDefaults.selectionAnimationSpec,
+            flingBehavior = ScrollFieldDefaults.flingBehavior(state = durationController.state),
+            enableSelectionHaptics = !durationController.isProgrammaticScroll(),
+            field = { index, selected, _ ->
+                val seconds = durationOptions.getOrNull(index)?.seconds ?: GraphDuration.DEFAULT.seconds
+                val formatted = formatter.formatInt(seconds)
+                Text(
+                    text = stringResource(R.string.settings_graph_duration_option, formatted),
+                    style = (if (selected) {
+                        MaterialTheme.typography.headlineSmallEmphasized
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    }).withTabularFigures(),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    },
+                    maxLines = 1,
+                )
+            },
+        )
+    }
 
     // 1. Graph duration (ScrollField)
     ExpressiveSegmentedListItem(
@@ -691,57 +792,53 @@ private fun DisplayAndGraphGroup(
         count = 3,
         colors = itemColors,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        if (stackControls) {
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.settings_graph_duration_title),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    text = stringResource(R.string.settings_graph_duration_supporting),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            ExpressiveScrollField(
-                state = durationController.state,
-                contentDescription = durationWheelCd,
-                fieldAccessibilityDescription = durationA11yProvider,
-                modifier = Modifier
-                    .width(SCROLL_FIELD_WIDTH)
-                    .height(ScrollFieldDefaults.ScrollFieldHeight),
-                colors = scrollFieldColors,
-                selectionAnimationSpec = ScrollFieldDefaults.selectionAnimationSpec,
-                flingBehavior = ScrollFieldDefaults.flingBehavior(state = durationController.state),
-                enableSelectionHaptics = !durationController.isProgrammaticScroll(),
-                field = { index, selected, _ ->
-                    val seconds = durationOptions.getOrNull(index)?.seconds ?: GraphDuration.DEFAULT.seconds
-                    val formatted = formatter.formatInt(seconds)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = stringResource(R.string.settings_graph_duration_option, formatted),
-                        style = (if (selected) {
-                            MaterialTheme.typography.headlineSmallEmphasized
-                        } else {
-                            MaterialTheme.typography.titleMedium
-                        }).withTabularFigures(),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.outline
-                        },
-                        maxLines = 1,
+                        text = stringResource(R.string.settings_graph_duration_title),
+                        style = MaterialTheme.typography.titleMedium,
                     )
-                },
-            )
+                    Text(
+                        text = stringResource(R.string.settings_graph_duration_supporting),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    durationWheel()
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_graph_duration_title),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_graph_duration_supporting),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                durationWheel()
+            }
         }
     }
 
@@ -789,7 +886,7 @@ private fun DisplayAndGraphGroup(
         }
     }
 
-    // 3. Keep screen on (Switch with thumb dragging preserved)
+    // 3. Keep screen on (Switch with thumb dragging preserved and morphing check icon)
     ExpressiveSegmentedListItem(
         index = 2,
         count = 3,
@@ -806,6 +903,35 @@ private fun DisplayAndGraphGroup(
             ExpressiveSwitch(
                 checked = keepScreenOn,
                 onCheckedChange = onToggleKeepScreenOn,
+                thumbContent = {
+                    AnimatedContent(
+                        targetState = keepScreenOn,
+                        transitionSpec = {
+                            (fadeIn(motionScheme.fastEffectsSpec()) +
+                                scaleIn(
+                                    initialScale = 0.6f,
+                                    animationSpec = motionScheme.fastSpatialSpec(),
+                                )) togetherWith (
+                                fadeOut(motionScheme.fastEffectsSpec()) +
+                                    scaleOut(
+                                        targetScale = 0.6f,
+                                        animationSpec = motionScheme.fastSpatialSpec(),
+                                    )
+                                )
+                        },
+                        label = "keep_screen_on_thumb_icon",
+                    ) { checked ->
+                        if (checked) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_check_24),
+                                contentDescription = null,
+                                modifier = Modifier.size(SwitchDefaults.IconSize),
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.size(SwitchDefaults.IconSize))
+                        }
+                    }
+                },
             )
         },
     ) {
@@ -820,6 +946,7 @@ private fun DisplayAndGraphGroup(
 private fun AppearanceGroup(
     themeMode: ThemeMode,
     onThemeModeSelected: (ThemeMode) -> Unit,
+    compactButtons: Boolean,
 ) {
     val selectedThemeIndex = THEME_MODE_ORDER.indexOf(themeMode).coerceAtLeast(0)
     val onThemeIndexSelected = remember(onThemeModeSelected) {
@@ -857,33 +984,32 @@ private fun AppearanceGroup(
                 selectedIndex = selectedThemeIndex,
                 onItemSelected = onThemeIndexSelected,
                 modifier = Modifier.fillMaxWidth(),
+                icon = if (compactButtons) {
+                    null
+                } else {
+                    { mode, _ ->
+                        val iconRes = when (mode) {
+                            ThemeMode.SYSTEM -> R.drawable.ic_brightness_auto_24
+                            ThemeMode.LIGHT -> R.drawable.ic_light_mode_24
+                            ThemeMode.DARK -> R.drawable.ic_dark_mode_24
+                        }
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = null,
+                        )
+                    }
+                },
                 label = { mode, _ ->
                     val labelRes = when (mode) {
                         ThemeMode.SYSTEM -> R.string.settings_theme_system
                         ThemeMode.LIGHT -> R.string.settings_theme_light
                         ThemeMode.DARK -> R.string.settings_theme_dark
                     }
-                    val iconRes = when (mode) {
-                        ThemeMode.SYSTEM -> R.drawable.ic_brightness_auto_24
-                        ThemeMode.LIGHT -> R.drawable.ic_light_mode_24
-                        ThemeMode.DARK -> R.drawable.ic_dark_mode_24
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(iconRes),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(labelRes),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text(
+                        text = stringResource(labelRes),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 },
             )
         }
