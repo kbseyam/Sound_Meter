@@ -2,36 +2,41 @@ package com.kbseyam.soundmeter.feature.meter.ui
 
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -44,19 +49,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.kbseyam.soundmeter.R
@@ -69,10 +77,16 @@ import com.kbseyam.soundmeter.core.settings.ResponseMode
 import com.kbseyam.soundmeter.core.ui.components.ExpressiveCompactToggleButton
 import com.kbseyam.soundmeter.core.ui.components.ExpressiveFloatingToolbar
 import com.kbseyam.soundmeter.core.ui.components.ExpressiveIconToggleButton
+import com.kbseyam.soundmeter.core.ui.components.ExpressiveLoadingIndicator
+import com.kbseyam.soundmeter.core.ui.components.ExpressiveTooltipBox
+import com.kbseyam.soundmeter.core.ui.components.ExpressiveTooltipPosition
 import com.kbseyam.soundmeter.core.ui.components.ExpressiveVerticalFloatingToolbar
+import com.kbseyam.soundmeter.core.ui.components.expressiveHorizontalSegmentShape
+import com.kbseyam.soundmeter.core.ui.components.expressiveVibrantToolbarToggleColors
 import com.kbseyam.soundmeter.core.ui.theme.SoundLevelBand
 import com.kbseyam.soundmeter.core.ui.theme.SoundMeterReadoutTextStyles
 import com.kbseyam.soundmeter.core.ui.theme.SoundMeterTheme
+import com.kbseyam.soundmeter.core.ui.theme.withTabularFigures
 import com.kbseyam.soundmeter.feature.meter.domain.MicPermissionState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,7 +120,9 @@ private enum class MeterOverlayKind {
  *
  * Edge-to-edge & adaptive guarantees:
  * - Full-bleed background draws behind status and navigation bars.
- * - Single `safeDrawingPadding()` wraps the foreground content container (zero double padding).
+ * - Safe drawing insets are applied once directly to the top bar, leaf content/scroll padding,
+ *   and floating toolbars so scrollable cards glide cleanly behind the navigation bar.
+ * - Window size breakpoints read [LocalWindowInfo] directly (avoiding root subcomposition).
  * - Adapts between single-column portrait and side-by-side landscape/wide layout without
  *   `NavigationSuiteScaffold`.
  */
@@ -166,195 +182,223 @@ fun MeterScreen(
 
     val motionScheme = MaterialTheme.motionScheme
     val colorScheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
+    val topInset = safeInsets.calculateTopPadding()
+    val bottomInset = safeInsets.calculateBottomPadding()
+    val startInset = safeInsets.calculateStartPadding(layoutDirection)
+    val endInset = safeInsets.calculateEndPadding(layoutDirection)
 
-    Box(
+    val containerSize = LocalWindowInfo.current.containerSize
+    val availableWidth = (with(density) { containerSize.width.toDp() } - startInset - endInset).coerceAtLeast(0.dp)
+    val availableHeight = (with(density) { containerSize.height.toDp() } - topInset - bottomInset).coerceAtLeast(0.dp)
+    val isWide = availableWidth >= WIDE_WIDTH_BREAKPOINT
+    val isShortChrome = availableHeight < SHORT_CHROME_HEIGHT_BREAKPOINT
+    val useVerticalToolbar = isWide && isShortChrome
+    val isShortCompactColumn = !isWide && availableHeight < SHORT_COLUMN_HEIGHT_BREAKPOINT
+    val bottomContentPadding = bottomInset + if (useVerticalToolbar) 12.dp else FLOATING_TOOLBAR_CLEARANCE
+    val contentEndPadding = endInset + 16.dp + if (useVerticalToolbar) VERTICAL_TOOLBAR_CLEARANCE else 0.dp
+    val contentStartPadding = startInset + 16.dp
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.background),
     ) {
-        BoxWithConstraints(
+        MeterTopBar(
+            uiState = uiState,
+            formatter = formatter,
+            compact = isShortChrome,
+            showStartingBadge = showLoadingOverlay,
             modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding(),
+                .fillMaxWidth()
+                .padding(
+                    start = startInset + 16.dp,
+                    end = endInset + 16.dp,
+                    top = topInset + if (isShortChrome) 6.dp else 8.dp,
+                    bottom = if (isShortChrome) 6.dp else 10.dp,
+                ),
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
         ) {
-            val isWide = maxWidth >= WIDE_WIDTH_BREAKPOINT
-            val isShortChrome = maxHeight < SHORT_CHROME_HEIGHT_BREAKPOINT
-            val useVerticalToolbar = isWide && isShortChrome
-            val isShortCompactColumn = !isWide && maxHeight < SHORT_COLUMN_HEIGHT_BREAKPOINT
-            val bottomContentPadding = if (useVerticalToolbar) 12.dp else FLOATING_TOOLBAR_CLEARANCE
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-            ) {
-                MeterTopBar(
-                    uiState = uiState,
-                    formatter = formatter,
-                    compact = isShortChrome,
-                    showStartingBadge = showLoadingOverlay,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            top = if (isShortChrome) 6.dp else 8.dp,
-                            bottom = if (isShortChrome) 6.dp else 10.dp,
-                        ),
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    AnimatedContent(
-                        targetState = hasPermission,
-                        transitionSpec = {
-                            (fadeIn(motionScheme.defaultEffectsSpec()) +
-                                scaleIn(
-                                    initialScale = 0.96f,
-                                    animationSpec = motionScheme.fastSpatialSpec(),
-                                )) togetherWith fadeOut(motionScheme.fastEffectsSpec())
-                        },
-                        label = "meter_permission_switch",
+            AnimatedContent(
+                targetState = hasPermission,
+                transitionSpec = {
+                    (fadeIn(motionScheme.defaultEffectsSpec()) +
+                        scaleIn(
+                            initialScale = 0.96f,
+                            animationSpec = motionScheme.fastSpatialSpec(),
+                        )) togetherWith fadeOut(motionScheme.fastEffectsSpec())
+                },
+                label = "meter_permission_switch",
+                modifier = Modifier.fillMaxSize(),
+            ) { granted ->
+                if (!granted) {
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                             .padding(
-                                end = if (useVerticalToolbar) VERTICAL_TOOLBAR_CLEARANCE else 0.dp,
+                                start = contentStartPadding,
+                                end = contentEndPadding,
+                                bottom = bottomContentPadding,
                             ),
-                    ) { granted ->
-                        if (!granted) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(bottom = bottomContentPadding),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                MicPermissionCard(
-                                    permissionState = uiState.permissionState,
-                                    onGrantPermission = permissionActions.requestPermission,
-                                    onOpenAppSettings = permissionActions.openAppSettings,
-                                    compact = isShortChrome,
-                                )
-                            }
-                        } else {
-                            // Keep a single MeterLiveContent mounted while permission is granted
-                            // so overlays animate cleanly without tearing down/remounting Canvas.
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                MeterLiveContent(
-                                    uiState = uiState,
-                                    snapshot = snapshot,
-                                    formatter = formatter,
-                                    isWide = isWide,
-                                    isShortCompactColumn = isShortCompactColumn,
-                                    isCompactStats = isShortChrome,
-                                    isDimmed = uiState.isPaused || overlayKind != MeterOverlayKind.NONE,
-                                    bottomPadding = bottomContentPadding,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MicPermissionCard(
+                            permissionState = uiState.permissionState,
+                            onGrantPermission = permissionActions.requestPermission,
+                            onOpenAppSettings = permissionActions.openAppSettings,
+                            compact = isShortChrome,
+                        )
+                    }
+                } else {
+                    // Keep a single MeterLiveContent mounted while permission is granted
+                    // so overlays animate cleanly without tearing down/remounting Canvas.
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        val hasOverlay = overlayKind != MeterOverlayKind.NONE
+                        MeterLiveContent(
+                            uiState = uiState,
+                            snapshot = snapshot,
+                            formatter = formatter,
+                            isWide = isWide,
+                            isShortCompactColumn = isShortCompactColumn,
+                            isCompactStats = isShortChrome,
+                            isDimmed = uiState.isPaused || hasOverlay,
+                            contentPadding = PaddingValues(
+                                start = contentStartPadding,
+                                end = contentEndPadding,
+                                bottom = bottomContentPadding,
+                            ),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .semantics {
+                                    if (hasOverlay) {
+                                        hideFromAccessibility()
+                                    }
+                                },
+                        )
 
-                                AnimatedContent(
-                                    targetState = overlayKind,
-                                    transitionSpec = {
-                                        if (targetState == MeterOverlayKind.NONE) {
-                                            fadeIn(motionScheme.fastEffectsSpec()) togetherWith
-                                                fadeOut(motionScheme.fastEffectsSpec())
-                                        } else {
-                                            (fadeIn(motionScheme.defaultEffectsSpec()) +
-                                                scaleIn(
-                                                    initialScale = 0.96f,
-                                                    animationSpec = motionScheme.fastSpatialSpec(),
-                                                )) togetherWith fadeOut(motionScheme.fastEffectsSpec())
-                                        }
-                                    },
-                                    label = "meter_status_overlay",
-                                    modifier = Modifier.fillMaxSize(),
-                                ) { overlay ->
-                                    when (overlay) {
-                                        MeterOverlayKind.NONE -> Unit
+                        AnimatedContent(
+                            targetState = overlayKind,
+                            transitionSpec = {
+                                if (targetState == MeterOverlayKind.NONE) {
+                                    fadeIn(motionScheme.fastEffectsSpec()) togetherWith
+                                        fadeOut(motionScheme.fastEffectsSpec())
+                                } else {
+                                    (fadeIn(motionScheme.defaultEffectsSpec()) +
+                                        scaleIn(
+                                            initialScale = 0.96f,
+                                            animationSpec = motionScheme.fastSpatialSpec(),
+                                        )) togetherWith fadeOut(motionScheme.fastEffectsSpec())
+                                }
+                            },
+                            label = "meter_status_overlay",
+                            modifier = Modifier.fillMaxSize(),
+                        ) { overlay ->
+                            when (overlay) {
+                                MeterOverlayKind.NONE -> Unit
 
-                                        MeterOverlayKind.LOADING -> {
-                                            val title = when (uiState.status) {
-                                                is AudioSessionStatus.Retrying ->
-                                                    stringResource(R.string.status_retrying_title)
-                                                else ->
-                                                    stringResource(R.string.status_starting_title)
-                                            }
-                                            val body = when (val status = uiState.status) {
-                                                is AudioSessionStatus.Retrying -> stringResource(
-                                                    R.string.status_retrying_body,
-                                                    isolateLtr(formatter.formatInt(status.attempt)),
-                                                    isolateLtr(formatter.formatInt(status.maxAttempts)),
-                                                )
-                                                else -> stringResource(R.string.status_starting_body)
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .verticalScroll(rememberScrollState())
-                                                    .padding(horizontal = 8.dp)
-                                                    .padding(bottom = bottomContentPadding),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                MicLoadingCard(
-                                                    title = title,
-                                                    body = body,
-                                                    compact = isShortChrome,
-                                                )
-                                            }
-                                        }
+                                MeterOverlayKind.LOADING -> {
+                                    val title = when (uiState.status) {
+                                        is AudioSessionStatus.Retrying ->
+                                            stringResource(R.string.status_retrying_title)
+                                        else ->
+                                            stringResource(R.string.status_starting_title)
+                                    }
+                                    val body = when (val status = uiState.status) {
+                                        is AudioSessionStatus.Retrying -> stringResource(
+                                            R.string.status_retrying_body,
+                                            isolateLtr(formatter.formatInt(status.attempt)),
+                                            isolateLtr(formatter.formatInt(status.maxAttempts)),
+                                        )
+                                        else -> stringResource(R.string.status_starting_body)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(colorScheme.background.copy(alpha = 0.56f))
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(
+                                                start = contentStartPadding + 8.dp,
+                                                end = contentEndPadding + 8.dp,
+                                                bottom = bottomContentPadding,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        MicLoadingCard(
+                                            title = title,
+                                            body = body,
+                                            compact = isShortChrome,
+                                        )
+                                    }
+                                }
 
-                                        MeterOverlayKind.ERROR -> {
-                                            val errorReason =
-                                                (uiState.status as? AudioSessionStatus.Error)?.reason
-                                                    ?: AudioErrorReason.INITIALIZATION_FAILED
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .verticalScroll(rememberScrollState())
-                                                    .padding(horizontal = 8.dp)
-                                                    .padding(bottom = bottomContentPadding),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                MicErrorCard(
-                                                    reason = errorReason,
-                                                    onRetry = onRetry,
-                                                    compact = isShortChrome,
-                                                )
-                                            }
-                                        }
+                                MeterOverlayKind.ERROR -> {
+                                    val errorReason =
+                                        (uiState.status as? AudioSessionStatus.Error)?.reason
+                                            ?: AudioErrorReason.INITIALIZATION_FAILED
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(colorScheme.background.copy(alpha = 0.56f))
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(
+                                                start = contentStartPadding + 8.dp,
+                                                end = contentEndPadding + 8.dp,
+                                                bottom = bottomContentPadding,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        MicErrorCard(
+                                            reason = errorReason,
+                                            onRetry = onRetry,
+                                            compact = isShortChrome,
+                                        )
                                     }
                                 }
                             }
                         }
                     }
-
-                    if (useVerticalToolbar) {
-                        MeterEndToolbar(
-                            isManuallyPaused = uiState.isManuallyPaused,
-                            canControlPlayback = hasPermission,
-                            canReset = canReset,
-                            onTogglePause = onTogglePause,
-                            onReset = onReset,
-                            onOpenSettings = onOpenSettings,
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(bottom = 12.dp),
-                        )
-                    } else {
-                        MeterBottomToolbar(
-                            isManuallyPaused = uiState.isManuallyPaused,
-                            canControlPlayback = hasPermission,
-                            canReset = canReset,
-                            onTogglePause = onTogglePause,
-                            onReset = onReset,
-                            onOpenSettings = onOpenSettings,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 12.dp),
-                        )
-                    }
                 }
+            }
+
+            if (useVerticalToolbar) {
+                MeterEndToolbar(
+                    isManuallyPaused = uiState.isManuallyPaused,
+                    canControlPlayback = hasPermission,
+                    canReset = canReset,
+                    onTogglePause = onTogglePause,
+                    onReset = onReset,
+                    onOpenSettings = onOpenSettings,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(
+                            end = endInset + 16.dp,
+                            bottom = bottomInset + 12.dp,
+                        ),
+                )
+            } else {
+                MeterBottomToolbar(
+                    isManuallyPaused = uiState.isManuallyPaused,
+                    canControlPlayback = hasPermission,
+                    canReset = canReset,
+                    onTogglePause = onTogglePause,
+                    onReset = onReset,
+                    onOpenSettings = onOpenSettings,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = startInset,
+                            end = endInset,
+                            bottom = bottomInset + 12.dp,
+                        ),
+                )
             }
         }
     }
@@ -369,13 +413,13 @@ private fun MeterLiveContent(
     isShortCompactColumn: Boolean,
     isCompactStats: Boolean,
     isDimmed: Boolean,
-    bottomPadding: Dp,
+    contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
     when {
         isWide -> {
             Row(
-                modifier = modifier.padding(bottom = bottomPadding),
+                modifier = modifier.padding(contentPadding),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -424,7 +468,7 @@ private fun MeterLiveContent(
             Column(
                 modifier = modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = bottomPadding),
+                    .padding(contentPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -463,7 +507,7 @@ private fun MeterLiveContent(
 
         else -> {
             Column(
-                modifier = modifier.padding(bottom = bottomPadding),
+                modifier = modifier.padding(contentPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -526,23 +570,25 @@ private fun MeterTopBar(
         ResponseMode.SLOW -> stringResource(R.string.mode_slow)
     }
 
-    val lastStableBadgeHolder = remember { object { var value: StatusBadgeStyle? = null } }
     val resolvedBadge = resolveStatusBadgeStyle(uiState, showStartingBadge = showStartingBadge)
-    val isStableGrantedBadge = uiState.permissionState == MicPermissionState.GRANTED &&
+    val isGranted = uiState.permissionState == MicPermissionState.GRANTED
+    val isStableGrantedBadge = isGranted &&
         AutoPauseReason.PERMISSION_MISSING !in uiState.activeAutoPauseReasons &&
         uiState.status !is AudioSessionStatus.Starting &&
         uiState.status !is AudioSessionStatus.Retrying &&
         uiState.status !is AudioSessionStatus.Error
-    if (uiState.permissionState != MicPermissionState.GRANTED) {
+    val lastStableBadgeHolder = remember {
+        object {
+            var value: StatusBadgeStyle? = null
+        }
+    }
+    if (!isGranted) {
         lastStableBadgeHolder.value = null
     } else if (isStableGrantedBadge) {
         lastStableBadgeHolder.value = resolvedBadge
     }
     val (label, dotColor, containerColor, contentColor) =
-        if (uiState.permissionState == MicPermissionState.GRANTED &&
-            uiState.status is AudioSessionStatus.Starting &&
-            !showStartingBadge
-        ) {
+        if (isGranted && uiState.status is AudioSessionStatus.Starting && !showStartingBadge) {
             lastStableBadgeHolder.value ?: resolvedBadge
         } else {
             resolvedBadge
@@ -585,33 +631,65 @@ private fun MeterTopBar(
             val calFormatted = formatter.formatCalibrationOffset(uiState.calibrationOffsetDb, unit)
             MetadataPill(
                 text = stringResource(R.string.calibration_badge, calFormatted),
+                useTabularFigures = true,
             )
         }
     }
 
+    val motionScheme = MaterialTheme.motionScheme
+    val isActivelyStarting = showStartingBadge && (
+        uiState.status is AudioSessionStatus.Retrying ||
+            uiState.status is AudioSessionStatus.Starting
+        )
+    val badgeState = StatusBadgeContent(
+        label = label,
+        dotColor = dotColor,
+        contentColor = contentColor,
+        showIndicator = isActivelyStarting,
+    )
     val statusBadge: @Composable () -> Unit = {
         Surface(
             shape = MaterialTheme.shapes.full,
             color = containerColor,
             modifier = Modifier.semantics(mergeDescendants = true) {},
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(MaterialTheme.shapes.full)
-                        .background(dotColor),
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMediumEmphasized,
-                    color = contentColor,
-                    maxLines = 1,
-                )
+            AnimatedContent(
+                targetState = badgeState,
+                transitionSpec = {
+                    (fadeIn(motionScheme.defaultEffectsSpec()) +
+                        scaleIn(
+                            initialScale = 0.92f,
+                            animationSpec = motionScheme.fastSpatialSpec(),
+                        )) togetherWith fadeOut(motionScheme.fastEffectsSpec()) using
+                        SizeTransform(clip = false) { _, _ -> motionScheme.fastSpatialSpec() }
+                },
+                label = "meter_status_badge",
+            ) { state ->
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.showIndicator) {
+                        ExpressiveLoadingIndicator(
+                            modifier = Modifier.size(14.dp),
+                            color = state.contentColor,
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(MaterialTheme.shapes.full)
+                                .background(state.dotColor),
+                        )
+                    }
+                    Text(
+                        text = state.label,
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        color = state.contentColor,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -676,7 +754,13 @@ private fun MeterTopBar(
 private fun MetadataPill(
     text: String,
     modifier: Modifier = Modifier,
+    useTabularFigures: Boolean = false,
 ) {
+    val textStyle = if (useTabularFigures) {
+        MaterialTheme.typography.labelMedium.withTabularFigures()
+    } else {
+        MaterialTheme.typography.labelMedium
+    }
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.full,
@@ -684,7 +768,7 @@ private fun MetadataPill(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelMedium,
+            style = textStyle,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -697,6 +781,13 @@ private data class StatusBadgeStyle(
     val dotColor: Color,
     val containerColor: Color,
     val contentColor: Color,
+)
+
+private data class StatusBadgeContent(
+    val label: String,
+    val dotColor: Color,
+    val contentColor: Color,
+    val showIndicator: Boolean,
 )
 
 @Composable
@@ -777,9 +868,10 @@ private fun MeterStatsRow(
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val outerCorner = if (compact) 16.dp else 20.dp
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         StatCard(
             label = stringResource(R.string.stat_min),
@@ -788,6 +880,7 @@ private fun MeterStatsRow(
             formatter = formatter,
             isDimmed = isDimmed,
             compact = compact,
+            shape = expressiveHorizontalSegmentShape(index = 0, count = 3, outerCorner = outerCorner),
             modifier = Modifier.weight(1f),
         )
         StatCard(
@@ -797,6 +890,7 @@ private fun MeterStatsRow(
             formatter = formatter,
             isDimmed = isDimmed,
             compact = compact,
+            shape = expressiveHorizontalSegmentShape(index = 1, count = 3, outerCorner = outerCorner),
             modifier = Modifier.weight(1f),
         )
         StatCard(
@@ -806,6 +900,7 @@ private fun MeterStatsRow(
             formatter = formatter,
             isDimmed = isDimmed,
             compact = compact,
+            shape = expressiveHorizontalSegmentShape(index = 2, count = 3, outerCorner = outerCorner),
             modifier = Modifier.weight(1f),
         )
     }
@@ -819,6 +914,7 @@ private fun StatCard(
     formatter: MeterFormatter,
     isDimmed: Boolean,
     compact: Boolean,
+    shape: Shape,
     modifier: Modifier = Modifier,
 ) {
     val unit = stringResource(R.string.unit_db)
@@ -847,7 +943,7 @@ private fun StatCard(
         modifier = modifier.clearAndSetSemantics {
             contentDescription = contentDesc
         },
-        shape = RoundedCornerShape(if (compact) 16.dp else 20.dp),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(
@@ -926,28 +1022,47 @@ private fun MeterBottomToolbar(
         if (isManuallyPaused) R.string.cd_resume else R.string.cd_pause,
     )
 
+    val resetLabel = stringResource(R.string.cd_reset)
+    val settingsLabel = stringResource(R.string.cd_settings)
+
+    val motionScheme = MaterialTheme.motionScheme
+
     ExpressiveFloatingToolbar(
         modifier = modifier,
         leadingContent = {
-            IconButton(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onReset()
-                },
-                enabled = canReset,
+            ExpressiveTooltipBox(
+                tooltipText = resetLabel,
+                anchorPosition = ExpressiveTooltipPosition.Above,
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_restart_alt_24),
-                    contentDescription = stringResource(R.string.cd_reset),
-                )
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onReset()
+                    },
+                    shapes = IconButtonDefaults.shapes(),
+                    enabled = canReset,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_restart_alt_24),
+                        contentDescription = resetLabel,
+                    )
+                }
             }
         },
         trailingContent = {
-            IconButton(onClick = onOpenSettings) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_settings_24),
-                    contentDescription = stringResource(R.string.cd_settings),
-                )
+            ExpressiveTooltipBox(
+                tooltipText = settingsLabel,
+                anchorPosition = ExpressiveTooltipPosition.Above,
+            ) {
+                IconButton(
+                    onClick = onOpenSettings,
+                    shapes = IconButtonDefaults.shapes(),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_settings_24),
+                        contentDescription = settingsLabel,
+                    )
+                }
             }
         },
     ) {
@@ -960,13 +1075,33 @@ private fun MeterBottomToolbar(
                 onTogglePause()
             },
             enabled = canControlPlayback,
+            shapes = ToggleButtonDefaults.shapesFor(48.dp),
+            colors = expressiveVibrantToolbarToggleColors(),
             icon = {
-                Icon(
-                    painter = painterResource(
-                        if (isManuallyPaused) R.drawable.ic_play_arrow_24 else R.drawable.ic_pause_24,
-                    ),
-                    contentDescription = null,
-                )
+                AnimatedContent(
+                    targetState = isManuallyPaused,
+                    transitionSpec = {
+                        (fadeIn(motionScheme.fastEffectsSpec()) +
+                            scaleIn(
+                                initialScale = 0.8f,
+                                animationSpec = motionScheme.fastSpatialSpec(),
+                            )) togetherWith (
+                            fadeOut(motionScheme.fastEffectsSpec()) +
+                                scaleOut(
+                                    targetScale = 0.8f,
+                                    animationSpec = motionScheme.fastSpatialSpec(),
+                                )
+                            )
+                    },
+                    label = "meter_bottom_toggle_icon",
+                ) { paused ->
+                    Icon(
+                        painter = painterResource(
+                            if (paused) R.drawable.ic_play_arrow_24 else R.drawable.ic_pause_24,
+                        ),
+                        contentDescription = null,
+                    )
+                }
             },
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
             modifier = Modifier
@@ -976,11 +1111,21 @@ private fun MeterBottomToolbar(
                     stateDescription = stateDesc
                 },
         ) {
-            Text(
-                text = toggleLabel,
-                style = MaterialTheme.typography.labelLargeEmphasized,
-                maxLines = 1,
-            )
+            AnimatedContent(
+                targetState = toggleLabel,
+                transitionSpec = {
+                    fadeIn(motionScheme.fastEffectsSpec()) togetherWith
+                        fadeOut(motionScheme.fastEffectsSpec()) using
+                        SizeTransform(clip = false) { _, _ -> motionScheme.fastSpatialSpec() }
+                },
+                label = "meter_bottom_toggle_label",
+            ) { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -988,7 +1133,7 @@ private fun MeterBottomToolbar(
 /**
  * Vertical floating toolbar anchored along the end edge in short-height landscape layouts.
  * Uses icon-only Reset, morphing Pause / Resume toggle, and Settings actions while preserving
- * full accessibility labels and haptics.
+ * full accessibility labels, tooltips, and haptics.
  */
 @Composable
 private fun MeterEndToolbar(
@@ -1001,6 +1146,7 @@ private fun MeterEndToolbar(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
+    val motionScheme = MaterialTheme.motionScheme
     val stateDesc = stringResource(
         if (isManuallyPaused) R.string.state_paused else R.string.state_measuring,
     )
@@ -1008,53 +1154,95 @@ private fun MeterEndToolbar(
         if (isManuallyPaused) R.string.cd_resume else R.string.cd_pause,
     )
 
+    val resetLabel = stringResource(R.string.cd_reset)
+    val settingsLabel = stringResource(R.string.cd_settings)
+
     ExpressiveVerticalFloatingToolbar(
         modifier = modifier,
         leadingContent = {
-            IconButton(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onReset()
-                },
-                enabled = canReset,
+            ExpressiveTooltipBox(
+                tooltipText = resetLabel,
+                anchorPosition = ExpressiveTooltipPosition.Start,
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_restart_alt_24),
-                    contentDescription = stringResource(R.string.cd_reset),
-                )
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onReset()
+                    },
+                    shapes = IconButtonDefaults.shapes(),
+                    enabled = canReset,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_restart_alt_24),
+                        contentDescription = resetLabel,
+                    )
+                }
             }
         },
         trailingContent = {
-            IconButton(onClick = onOpenSettings) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_settings_24),
-                    contentDescription = stringResource(R.string.cd_settings),
-                )
+            ExpressiveTooltipBox(
+                tooltipText = settingsLabel,
+                anchorPosition = ExpressiveTooltipPosition.Start,
+            ) {
+                IconButton(
+                    onClick = onOpenSettings,
+                    shapes = IconButtonDefaults.shapes(),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_settings_24),
+                        contentDescription = settingsLabel,
+                    )
+                }
             }
         },
     ) {
-        ExpressiveCompactToggleButton(
-            checked = isManuallyPaused,
-            onCheckedChange = { willPause ->
-                haptics.performHapticFeedback(
-                    if (willPause) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
-                )
-                onTogglePause()
-            },
-            enabled = canControlPlayback,
-            modifier = Modifier
-                .size(48.dp)
-                .semantics {
-                    contentDescription = toggleContentDesc
-                    stateDescription = stateDesc
-                },
+        ExpressiveTooltipBox(
+            tooltipText = toggleContentDesc,
+            anchorPosition = ExpressiveTooltipPosition.Start,
         ) {
-            Icon(
-                painter = painterResource(
-                    if (isManuallyPaused) R.drawable.ic_play_arrow_24 else R.drawable.ic_pause_24,
-                ),
-                contentDescription = null,
-            )
+            ExpressiveCompactToggleButton(
+                checked = isManuallyPaused,
+                onCheckedChange = { willPause ->
+                    haptics.performHapticFeedback(
+                        if (willPause) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+                    )
+                    onTogglePause()
+                },
+                enabled = canControlPlayback,
+                shapes = ToggleButtonDefaults.shapesFor(48.dp),
+                colors = expressiveVibrantToolbarToggleColors(),
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics {
+                        contentDescription = toggleContentDesc
+                        stateDescription = stateDesc
+                    },
+            ) {
+                AnimatedContent(
+                    targetState = isManuallyPaused,
+                    transitionSpec = {
+                        (fadeIn(motionScheme.fastEffectsSpec()) +
+                            scaleIn(
+                                initialScale = 0.8f,
+                                animationSpec = motionScheme.fastSpatialSpec(),
+                            )) togetherWith (
+                            fadeOut(motionScheme.fastEffectsSpec()) +
+                                scaleOut(
+                                    targetScale = 0.8f,
+                                    animationSpec = motionScheme.fastSpatialSpec(),
+                                )
+                            )
+                    },
+                    label = "meter_end_toggle_icon",
+                ) { paused ->
+                    Icon(
+                        painter = painterResource(
+                            if (paused) R.drawable.ic_play_arrow_24 else R.drawable.ic_pause_24,
+                        ),
+                        contentDescription = null,
+                    )
+                }
+            }
         }
     }
 }
