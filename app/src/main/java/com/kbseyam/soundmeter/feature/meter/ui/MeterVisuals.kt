@@ -41,8 +41,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,7 +102,9 @@ private data class FormattedLiveReading(
 )
 
 private data class FormattedPeakReading(
-    val peakText: String,
+    val valueText: String,
+    val hasValue: Boolean,
+    val accessiblePeakText: String,
     val band: SoundLevelBand?,
 )
 
@@ -133,7 +135,6 @@ internal fun SoundLevelGauge(
     val density = LocalDensity.current
     val chipSpacingPx = with(density) { 6.dp.toPx() }
     val defaultPeakReservePx = with(density) { 36.dp.toPx() }
-    val minAvailableArcHeightPx = with(density) { 64.dp.toPx() }
     val minStrokePx = with(density) { 6.dp.toPx() }
     val maxStrokePx = with(density) { 24.dp.toPx() }
     val minRadiusPx = with(density) { 24.dp.toPx() }
@@ -191,13 +192,14 @@ internal fun SoundLevelGauge(
                 if (cachedPeakHeight == peakHeightPx) return
                 cachedPeakHeight = peakHeightPx
                 val availableArcHeight = (size.height - peakHeightPx - chipSpacingPx)
-                    .coerceAtLeast(minAvailableArcHeightPx)
+                    .coerceAtLeast(0f)
                 val strokeWidth = (min(size.width, availableArcHeight) * 0.088f)
                     .coerceIn(minStrokePx, maxStrokePx)
                 val outerPadding = strokeWidth * 0.72f
-                val maxRadiusByWidth = (size.width - outerPadding * 2f) / 2f
-                val maxRadiusByHeight = (availableArcHeight - outerPadding * 2f) / 1.56f
-                radius = min(maxRadiusByWidth, maxRadiusByHeight).coerceAtLeast(minRadiusPx)
+                val maxRadiusByWidth = ((size.width - outerPadding * 2f) / 2f).coerceAtLeast(0f)
+                val maxRadiusByHeight = ((availableArcHeight - outerPadding * 2f) / 1.56f).coerceAtLeast(0f)
+                radius = min(maxRadiusByWidth, maxRadiusByHeight)
+                    .coerceAtLeast(minOf(minRadiusPx, maxRadiusByWidth, maxRadiusByHeight))
                 val arcHeight = radius * 1.56f + outerPadding * 2f
                 val totalHeight = arcHeight + chipSpacingPx + peakHeightPx
                 val contentTop = ((size.height - totalHeight) / 2f).coerceAtLeast(0f)
@@ -349,7 +351,6 @@ internal fun SoundLevelGauge(
                     isDimmed = isDimmed,
                     valueFontSizeSp = 72f,
                     unitFontSizeSp = 24f,
-                    unitBottomPadding = 12.dp,
                 )
             }
             CompositionLocalProvider(LocalLayoutDirection provides outerLayoutDirection) {
@@ -381,13 +382,14 @@ internal fun SoundLevelGauge(
         }
 
         val availableArcHeight = (layoutHeight - peakHeightPx - chipSpacingPx)
-            .coerceAtLeast(minAvailableArcHeightPx)
+            .coerceAtLeast(0f)
         val strokeWidthPx = (min(layoutWidth.toFloat(), availableArcHeight) * 0.088f)
             .coerceIn(minStrokePx, maxStrokePx)
         val outerPaddingPx = strokeWidthPx * 0.72f
-        val maxRadiusByWidth = (layoutWidth - outerPaddingPx * 2f) / 2f
-        val maxRadiusByHeight = (availableArcHeight - outerPaddingPx * 2f) / 1.56f
-        val radiusPx = min(maxRadiusByWidth, maxRadiusByHeight).coerceAtLeast(minRadiusPx)
+        val maxRadiusByWidth = ((layoutWidth - outerPaddingPx * 2f) / 2f).coerceAtLeast(0f)
+        val maxRadiusByHeight = ((availableArcHeight - outerPaddingPx * 2f) / 1.56f).coerceAtLeast(0f)
+        val radiusPx = min(maxRadiusByWidth, maxRadiusByHeight)
+            .coerceAtLeast(minOf(minRadiusPx, maxRadiusByWidth, maxRadiusByHeight))
         val arcHeightPx = radiusPx * 1.56f + outerPaddingPx * 2f
         val totalHeight = arcHeightPx + chipSpacingPx + peakHeightPx
         val contentTop = ((layoutHeight - totalHeight) / 2f).coerceAtLeast(0f)
@@ -404,10 +406,17 @@ internal fun SoundLevelGauge(
         } else {
             1f
         }
-        val finalScale = minOf(targetScale, widthFit, maxFontScaleFit * targetScale)
-            .coerceIn(0.28f, 1f)
+        val heightFit = if (readoutPlaceable.height > 0) {
+            (innerDiameterPx * 0.78f) / readoutPlaceable.height.toFloat()
+        } else {
+            1f
+        }
+        val finalScale = minOf(targetScale, widthFit, heightFit, maxFontScaleFit * targetScale)
+            .coerceIn(0.24f, 1f)
 
-        val peakTop = (contentTop + arcHeightPx + chipSpacingPx).roundToInt()
+        val peakTop = (contentTop + arcHeightPx + chipSpacingPx)
+            .roundToInt()
+            .coerceAtMost((layoutHeight - peakPlaceable.height).coerceAtLeast(0))
         val peakX = ((layoutWidth - peakPlaceable.width) / 2f).roundToInt()
 
         layout(layoutWidth, layoutHeight) {
@@ -437,7 +446,6 @@ private fun LiveDbReadout(
     isDimmed: Boolean,
     valueFontSizeSp: Float,
     unitFontSizeSp: Float,
-    unitBottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
     val unit = stringResource(R.string.unit_db)
@@ -497,10 +505,16 @@ private fun LiveDbReadout(
         stringResource(R.string.cd_gauge, it)
     } ?: stringResource(R.string.cd_gauge_empty)
 
-    val valueStyle = SoundMeterReadoutTextStyles.liveDbReadout.copy(
+    val baseReadoutStyle = SoundMeterReadoutTextStyles.liveDbReadout
+    val valueStyle = baseReadoutStyle.copy(
         fontSize = valueFontSizeSp.sp,
         lineHeight = (valueFontSizeSp * 1.05f).sp,
-        letterSpacing = (-1.5f * (valueFontSizeSp / 72f)).sp,
+        // Preserve zero tracking in Arabic so decimal numerals (e.g. `٦٤٫٢`) never wrap.
+        letterSpacing = if (baseReadoutStyle.letterSpacing == 0.sp) {
+            0.sp
+        } else {
+            (-1.5f * (valueFontSizeSp / 72f)).sp
+        },
     )
     val unitStyle = SoundMeterReadoutTextStyles.liveDbUnit.copy(
         fontSize = unitFontSizeSp.sp,
@@ -511,7 +525,6 @@ private fun LiveDbReadout(
         modifier = modifier.clearAndSetSemantics {
             contentDescription = accessibleDescription
         },
-        verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(
@@ -520,6 +533,7 @@ private fun LiveDbReadout(
             color = appliedColor,
             maxLines = 1,
             softWrap = false,
+            modifier = Modifier.alignByBaseline(),
         )
         Text(
             text = unit,
@@ -527,7 +541,7 @@ private fun LiveDbReadout(
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDimmed) 0.5f else 0.85f),
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(bottom = unitBottomPadding),
+            modifier = Modifier.alignByBaseline(),
         )
     }
 }
@@ -552,12 +566,16 @@ private fun PeakHoldChip(
                 if (peak.isFinite()) {
                     val clamped = peak.coerceIn(MIN_DB, MAX_DB)
                     FormattedPeakReading(
-                        peakText = formatter.formatDbWithUnit(clamped, showDecimal, unit, placeholder),
+                        valueText = formatter.formatDbValue(clamped, showDecimal, placeholder),
+                        hasValue = true,
+                        accessiblePeakText = formatter.formatDbWithUnit(clamped, showDecimal, unit, placeholder),
                         band = SoundLevelBand.fromDecibels(clamped),
                     )
                 } else {
                     FormattedPeakReading(
-                        peakText = placeholder,
+                        valueText = placeholder,
+                        hasValue = false,
+                        accessiblePeakText = placeholder,
                         band = null,
                     )
                 }
@@ -569,12 +587,16 @@ private fun PeakHoldChip(
         if (peak.isFinite()) {
             val clamped = peak.coerceIn(MIN_DB, MAX_DB)
             FormattedPeakReading(
-                peakText = formatter.formatDbWithUnit(clamped, showDecimal, unit, placeholder),
+                valueText = formatter.formatDbValue(clamped, showDecimal, placeholder),
+                hasValue = true,
+                accessiblePeakText = formatter.formatDbWithUnit(clamped, showDecimal, unit, placeholder),
                 band = SoundLevelBand.fromDecibels(clamped),
             )
         } else {
             FormattedPeakReading(
-                peakText = placeholder,
+                valueText = placeholder,
+                hasValue = false,
+                accessiblePeakText = placeholder,
                 band = null,
             )
         }
@@ -599,7 +621,7 @@ private fun PeakHoldChip(
         animationSpec = colorSpec,
         label = "peak_hold_content_color",
     )
-    val peakContentDescription = stringResource(R.string.cd_peak_hold, peak.peakText)
+    val peakContentDescription = stringResource(R.string.cd_peak_hold, peak.accessiblePeakText)
 
     Surface(
         shape = MaterialTheme.shapes.full,
@@ -617,13 +639,37 @@ private fun PeakHoldChip(
                 text = peakLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = contentColor.copy(alpha = 0.85f),
-            )
-            Text(
-                text = peak.peakText,
-                style = SoundMeterReadoutTextStyles.peakHoldValue,
-                color = contentColor,
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
+            // Keep numeric value and Latin `dB` unit in separate pure-script Text nodes inside
+            // an LTR Row so mixed Arabic+Latin shaping/BiDi isolates never clip the trailing `B`.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = peak.valueText,
+                        style = SoundMeterReadoutTextStyles.peakHoldValue,
+                        color = contentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                    if (peak.hasValue) {
+                        Text(
+                            text = unit,
+                            style = SoundMeterReadoutTextStyles.peakHoldValue,
+                            color = contentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -668,13 +714,17 @@ internal fun SoundLevelGraphCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = graphTitle,
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Surface(
                     shape = MaterialTheme.shapes.full,
@@ -684,6 +734,8 @@ internal fun SoundLevelGraphCard(
                         text = durationBadge,
                         style = MaterialTheme.typography.labelSmall.withTabularFigures(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                     )
                 }
@@ -714,6 +766,7 @@ internal fun SoundLevelGraphCard(
                                 color = axisLabelColor,
                                 textAlign = TextAlign.End,
                                 maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }

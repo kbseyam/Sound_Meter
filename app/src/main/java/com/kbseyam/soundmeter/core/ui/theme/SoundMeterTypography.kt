@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -45,12 +46,16 @@ object SoundMeterReadoutTextStyles {
     val liveDbReadout: TextStyle
         @Composable
         @ReadOnlyComposable
-        get() = MaterialTheme.typography.displayLargeEmphasized.copy(
-            fontSize = 72.sp,
-            lineHeight = 76.sp,
-            letterSpacing = (-1.5).sp,
-            fontWeight = FontWeight.SemiBold,
-        ).withTabularFigures()
+        get() {
+            val isArabic = LocalLocale.current.platformLocale.language.equals("ar", ignoreCase = true)
+            return MaterialTheme.typography.displayLargeEmphasized.copy(
+                fontSize = 72.sp,
+                lineHeight = 76.sp,
+                // Negative letter-spacing causes Arabic decimal numerals (e.g. `٦٤٫٢`) to wrap to two lines.
+                letterSpacing = if (isArabic) 0.sp else (-1.5).sp,
+                fontWeight = FontWeight.SemiBold,
+            ).withTabularFigures()
+        }
 
     /** Unit label paired beside the live decibel readout (`dB`). */
     val liveDbUnit: TextStyle
