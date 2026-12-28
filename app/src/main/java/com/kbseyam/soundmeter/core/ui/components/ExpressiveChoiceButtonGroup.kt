@@ -3,6 +3,7 @@ package com.kbseyam.soundmeter.core.ui.components
 import android.content.res.Configuration
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ButtonGroup
@@ -57,6 +58,8 @@ fun <T> ExpressiveChoiceButtonGroup(
     enabled: Boolean = true,
     buttonSize: ToggleButtonSize = ToggleButtonDefaults.size,
     colors: ToggleButtonColors = ToggleButtonDefaults.colors(),
+    contentPadding: PaddingValues? = null,
+    buttonModifier: Modifier = Modifier,
     expandedRatio: Float = ButtonGroupDefaults.ExpandedRatio,
     overflowIndicator: @Composable (ButtonGroupMenuState) -> Unit = { menuState ->
         ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
@@ -91,12 +94,17 @@ fun <T> ExpressiveChoiceButtonGroup(
                         modifier = Modifier
                             .weight(1f)
                             .animateWidth(interactionSource)
+                            .then(buttonModifier)
                             .semantics { role = Role.RadioButton },
                         buttonSize = buttonSize,
                         enabled = enabled,
                         icon = itemIcon,
                         shapes = shapes,
                         colors = colors,
+                        contentPadding = contentPadding ?: ToggleButtonDefaults.contentPaddingFor(
+                            buttonSize = buttonSize,
+                            hasStartIcon = itemIcon != null,
+                        ),
                         interactionSource = interactionSource,
                     ) {
                         label(item, selected)
