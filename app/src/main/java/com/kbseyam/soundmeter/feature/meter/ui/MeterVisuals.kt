@@ -1,8 +1,8 @@
 package com.kbseyam.soundmeter.feature.meter.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,9 +10,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,12 +34,14 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -62,6 +63,7 @@ import kotlinx.coroutines.flow.map
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val GAUGE_START_ANGLE_DEG = 150f
@@ -128,227 +130,228 @@ internal fun SoundLevelGauge(
     val haloSurfaceColor = MaterialTheme.colorScheme.surface
 
     val outerLayoutDirection = LocalLayoutDirection.current
+    val density = LocalDensity.current
+    val chipSpacingPx = with(density) { 6.dp.toPx() }
+    val defaultPeakReservePx = with(density) { 36.dp.toPx() }
+    val minAvailableArcHeightPx = with(density) { 64.dp.toPx() }
+    val minStrokePx = with(density) { 6.dp.toPx() }
+    val maxStrokePx = with(density) { 24.dp.toPx() }
+    val minRadiusPx = with(density) { 24.dp.toPx() }
+    val peakReserveHolder = remember {
+        object {
+            var heightPx: Float = defaultPeakReservePx
+        }
+    }
+
     val quietBandSweep = ((SoundLevelBand.QUIET_UPPER_BOUND_DB - MIN_DB) / DB_SPAN) * GAUGE_SWEEP_ANGLE_DEG
     val moderateBandSweep =
         ((SoundLevelBand.MODERATE_UPPER_BOUND_DB - SoundLevelBand.QUIET_UPPER_BOUND_DB) / DB_SPAN) * GAUGE_SWEEP_ANGLE_DEG
     val loudBandSweep =
         ((MAX_DB - SoundLevelBand.MODERATE_UPPER_BOUND_DB) / DB_SPAN) * GAUGE_SWEEP_ANGLE_DEG
 
-    BoxWithConstraints(
-        modifier = modifier,
-        contentAlignment = Alignment.Center,
-    ) {
-        val density = LocalDensity.current
-        val peakHoldReserveDp = 36.dp
-        val chipSpacingDp = 6.dp
-        val boundedHeight = if (constraints.hasBoundedHeight) maxHeight else maxWidth * 0.92f
-        val availableArcHeight = (boundedHeight - peakHoldReserveDp - chipSpacingDp).coerceAtLeast(64.dp)
+    Layout(
+        modifier = modifier.drawWithCache {
+            val quietStart = GAUGE_START_ANGLE_DEG
+            val quietSweep = quietBandSweep - GAUGE_BAND_GAP_DEG * 0.5f
+            val moderateStart = GAUGE_START_ANGLE_DEG + quietBandSweep + GAUGE_BAND_GAP_DEG * 0.5f
+            val moderateSweep = moderateBandSweep - GAUGE_BAND_GAP_DEG
+            val loudStart = GAUGE_START_ANGLE_DEG + quietBandSweep + moderateBandSweep + GAUGE_BAND_GAP_DEG * 0.5f
+            val loudSweep = loudBandSweep - GAUGE_BAND_GAP_DEG * 0.5f
 
-        val strokeWidthDp = (min(maxWidth.value, availableArcHeight.value) * 0.088f)
-            .coerceIn(6f, 24f).dp
-        val outerPaddingDp = strokeWidthDp * 0.72f
-        val maxRadiusByWidth = (maxWidth - outerPaddingDp * 2f) / 2f
-        val maxRadiusByHeight = (availableArcHeight - outerPaddingDp * 2f) / 1.56f
-        val radiusDp = min(maxRadiusByWidth.value, maxRadiusByHeight.value).coerceAtLeast(24f).dp
-        val arcWidthDp = radiusDp * 2f + outerPaddingDp * 2f
-        val arcHeightDp = radiusDp * 1.56f + outerPaddingDp * 2f
+            val quietTrack = soundColors.quiet.copy(alpha = trackAlpha)
+            val moderateTrack = soundColors.moderate.copy(alpha = trackAlpha)
+            val loudTrack = soundColors.loud.copy(alpha = trackAlpha)
 
-        val innerDiameterDp = ((radiusDp - strokeWidthDp * 1.22f) * 2f).coerceAtLeast(1.dp)
-        val fontScale = density.fontScale.coerceAtLeast(1f)
-        val readoutScale = (innerDiameterDp.value / 230f).coerceIn(0.32f, 1f)
-        val readoutFontSizeSp = ((72f * readoutScale) / fontScale).coerceIn(18f, 72f)
-        val unitFontSizeSp = ((24f * readoutScale) / fontScale).coerceIn(10f, 24f)
-        // `centerY = outerPadding + radius`, while `arcHeight / 2 = outerPadding + 0.78 * radius`,
-        // so pushing content down by `2 * 0.22 * radius` places it at the exact circle center.
-        val readoutTopShiftDp = (radiusDp.value * 0.44f).dp
+            val minorTickStrokeWidth = 1.5.dp.toPx()
+            val majorTickStrokeWidth = 2.dp.toPx()
+            val peakTickStrokeWidth = 3.5.dp.toPx()
+            val peakHaloStrokeWidth = peakTickStrokeWidth + 3.dp.toPx()
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(chipSpacingDp, Alignment.CenterVertically),
-        ) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Box(
-                    modifier = Modifier
-                        .size(width = arcWidthDp, height = arcHeightDp)
-                        .drawWithCache {
-                            val strokeWidth = strokeWidthDp.toPx()
-                            val outerPadding = outerPaddingDp.toPx()
-                            val radius = radiusDp.toPx()
-                            val diameter = radius * 2f
-                            val centerX = size.width / 2f
-                            val centerY = outerPadding + radius
-                            val arcTopLeft = Offset(centerX - radius, centerY - radius)
-                            val arcSize = Size(diameter, diameter)
+            val tickCount = 13 // 0, 10, ..., 120 dB
+            val tickStartX = FloatArray(tickCount)
+            val tickStartY = FloatArray(tickCount)
+            val tickEndX = FloatArray(tickCount)
+            val tickEndY = FloatArray(tickCount)
+            val tickIsMajor = BooleanArray(tickCount)
 
-                            val trackStroke = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
-                            val activeStroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                            val minorTickStroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
-                            val majorTickStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                            val peakTickStroke = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+            var cachedPeakHeight = Float.NaN
+            var radius = 0f
+            var centerX = 0f
+            var centerY = 0f
+            var arcTopLeft = Offset.Zero
+            var arcSize = Size.Zero
+            var trackStroke = Stroke(width = 0f, cap = StrokeCap.Butt)
+            var activeStroke = Stroke(width = 0f, cap = StrokeCap.Round)
+            var dotOuterRadius = 0f
+            var dotInnerRadius = 0f
+            var peakInnerRadius = 0f
+            var peakOuterRadius = 0f
 
-                            val quietStart = GAUGE_START_ANGLE_DEG
-                            val quietSweep = quietBandSweep - GAUGE_BAND_GAP_DEG * 0.5f
-                            val moderateStart = GAUGE_START_ANGLE_DEG + quietBandSweep + GAUGE_BAND_GAP_DEG * 0.5f
-                            val moderateSweep = moderateBandSweep - GAUGE_BAND_GAP_DEG
-                            val loudStart = GAUGE_START_ANGLE_DEG + quietBandSweep + moderateBandSweep + GAUGE_BAND_GAP_DEG * 0.5f
-                            val loudSweep = loudBandSweep - GAUGE_BAND_GAP_DEG * 0.5f
+            fun ensureGeometry(peakHeightPx: Float) {
+                if (cachedPeakHeight == peakHeightPx) return
+                cachedPeakHeight = peakHeightPx
+                val availableArcHeight = (size.height - peakHeightPx - chipSpacingPx)
+                    .coerceAtLeast(minAvailableArcHeightPx)
+                val strokeWidth = (min(size.width, availableArcHeight) * 0.088f)
+                    .coerceIn(minStrokePx, maxStrokePx)
+                val outerPadding = strokeWidth * 0.72f
+                val maxRadiusByWidth = (size.width - outerPadding * 2f) / 2f
+                val maxRadiusByHeight = (availableArcHeight - outerPadding * 2f) / 1.56f
+                radius = min(maxRadiusByWidth, maxRadiusByHeight).coerceAtLeast(minRadiusPx)
+                val arcHeight = radius * 1.56f + outerPadding * 2f
+                val totalHeight = arcHeight + chipSpacingPx + peakHeightPx
+                val contentTop = ((size.height - totalHeight) / 2f).coerceAtLeast(0f)
 
-                            val quietTrack = soundColors.quiet.copy(alpha = trackAlpha)
-                            val moderateTrack = soundColors.moderate.copy(alpha = trackAlpha)
-                            val loudTrack = soundColors.loud.copy(alpha = trackAlpha)
+                centerX = size.width / 2f
+                centerY = contentTop + outerPadding + radius
+                val diameter = radius * 2f
+                arcTopLeft = Offset(centerX - radius, centerY - radius)
+                arcSize = Size(diameter, diameter)
+                trackStroke = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                activeStroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
 
-                            // Precompute tick endpoints once per size change (zero allocations in onDraw).
-                            val tickOuterRadius = radius - strokeWidth * 0.72f
-                            val minorTickInnerRadius = tickOuterRadius - strokeWidth * 0.28f
-                            val majorTickInnerRadius = tickOuterRadius - strokeWidth * 0.50f
-                            val tickCount = 13 // 0, 10, ..., 120 dB
-                            val tickStartX = FloatArray(tickCount)
-                            val tickStartY = FloatArray(tickCount)
-                            val tickEndX = FloatArray(tickCount)
-                            val tickEndY = FloatArray(tickCount)
-                            val tickIsMajor = BooleanArray(tickCount)
-                            for (i in 0 until tickCount) {
-                                val db = i * 10f
-                                val fraction = (db - MIN_DB) / DB_SPAN
-                                val angleRad = (GAUGE_START_ANGLE_DEG + fraction * GAUGE_SWEEP_ANGLE_DEG) * DEG_TO_RAD
-                                val cosA = cos(angleRad)
-                                val sinA = sin(angleRad)
-                                val major = i % 3 == 0
-                                val innerR = if (major) majorTickInnerRadius else minorTickInnerRadius
-                                tickIsMajor[i] = major
-                                tickStartX[i] = centerX + innerR * cosA
-                                tickStartY[i] = centerY + innerR * sinA
-                                tickEndX[i] = centerX + tickOuterRadius * cosA
-                                tickEndY[i] = centerY + tickOuterRadius * sinA
-                            }
+                val tickOuterRadius = radius - strokeWidth * 0.72f
+                val minorTickInnerRadius = tickOuterRadius - strokeWidth * 0.28f
+                val majorTickInnerRadius = tickOuterRadius - strokeWidth * 0.50f
+                for (i in 0 until tickCount) {
+                    val db = i * 10f
+                    val fraction = (db - MIN_DB) / DB_SPAN
+                    val angleRad = (GAUGE_START_ANGLE_DEG + fraction * GAUGE_SWEEP_ANGLE_DEG) * DEG_TO_RAD
+                    val cosA = cos(angleRad)
+                    val sinA = sin(angleRad)
+                    val major = i % 3 == 0
+                    val innerR = if (major) majorTickInnerRadius else minorTickInnerRadius
+                    tickIsMajor[i] = major
+                    tickStartX[i] = centerX + innerR * cosA
+                    tickStartY[i] = centerY + innerR * sinA
+                    tickEndX[i] = centerX + tickOuterRadius * cosA
+                    tickEndY[i] = centerY + tickOuterRadius * sinA
+                }
 
-                            val dotOuterRadius = strokeWidth * 0.56f
-                            val dotInnerRadius = strokeWidth * 0.26f
-                            val peakInnerRadius = radius - strokeWidth * 0.66f
-                            val peakOuterRadius = radius + strokeWidth * 0.66f
-                            val peakHaloStrokeWidth = peakTickStroke.width + 3.dp.toPx()
+                dotOuterRadius = strokeWidth * 0.56f
+                dotInnerRadius = strokeWidth * 0.26f
+                peakInnerRadius = radius - strokeWidth * 0.66f
+                peakOuterRadius = radius + strokeWidth * 0.66f
+            }
 
-                            onDrawBehind {
-                                // Subtle 3-band semantic track.
-                                drawArc(
-                                    color = quietTrack,
-                                    startAngle = quietStart,
-                                    sweepAngle = quietSweep,
-                                    useCenter = false,
-                                    topLeft = arcTopLeft,
-                                    size = arcSize,
-                                    style = trackStroke,
-                                )
-                                drawArc(
-                                    color = moderateTrack,
-                                    startAngle = moderateStart,
-                                    sweepAngle = moderateSweep,
-                                    useCenter = false,
-                                    topLeft = arcTopLeft,
-                                    size = arcSize,
-                                    style = trackStroke,
-                                )
-                                drawArc(
-                                    color = loudTrack,
-                                    startAngle = loudStart,
-                                    sweepAngle = loudSweep,
-                                    useCenter = false,
-                                    topLeft = arcTopLeft,
-                                    size = arcSize,
-                                    style = trackStroke,
-                                )
+            onDrawBehind {
+                ensureGeometry(peakReserveHolder.heightPx)
 
-                                // Radial scale ticks inside the arc.
-                                for (i in 0 until tickCount) {
-                                    val major = tickIsMajor[i]
-                                    drawLine(
-                                        color = if (major) majorTickColor else tickColor,
-                                        start = Offset(tickStartX[i], tickStartY[i]),
-                                        end = Offset(tickEndX[i], tickEndY[i]),
-                                        strokeWidth = if (major) majorTickStroke.width else minorTickStroke.width,
-                                        cap = StrokeCap.Round,
-                                    )
-                                }
+                // Subtle 3-band semantic track.
+                drawArc(
+                    color = quietTrack,
+                    startAngle = quietStart,
+                    sweepAngle = quietSweep,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = trackStroke,
+                )
+                drawArc(
+                    color = moderateTrack,
+                    startAngle = moderateStart,
+                    sweepAngle = moderateSweep,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = trackStroke,
+                )
+                drawArc(
+                    color = loudTrack,
+                    startAngle = loudStart,
+                    sweepAngle = loudSweep,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = trackStroke,
+                )
 
-                                // Read fast-path snapshot strictly in Draw phase (no overshoot, no recomposition).
-                                val snap = snapshotState.value
-                                val currentDb = snap.currentDb
-                                if (currentDb.isFinite()) {
-                                    val clamped = currentDb.coerceIn(MIN_DB, MAX_DB)
-                                    val fraction = (clamped - MIN_DB) / DB_SPAN
-                                    val sweep = fraction * GAUGE_SWEEP_ANGLE_DEG
-                                    val color = soundColors.colorForDb(clamped).copy(alpha = activeAlpha)
+                // Radial scale ticks inside the arc.
+                for (i in 0 until tickCount) {
+                    val major = tickIsMajor[i]
+                    drawLine(
+                        color = if (major) majorTickColor else tickColor,
+                        start = Offset(tickStartX[i], tickStartY[i]),
+                        end = Offset(tickEndX[i], tickEndY[i]),
+                        strokeWidth = if (major) majorTickStrokeWidth else minorTickStrokeWidth,
+                        cap = StrokeCap.Round,
+                    )
+                }
 
-                                    drawArc(
-                                        color = color,
-                                        startAngle = GAUGE_START_ANGLE_DEG,
-                                        sweepAngle = sweep.coerceAtLeast(1.5f),
-                                        useCenter = false,
-                                        topLeft = arcTopLeft,
-                                        size = arcSize,
-                                        style = activeStroke,
-                                    )
+                // Read fast-path snapshot strictly in Draw phase (no overshoot, no recomposition).
+                val snap = snapshotState.value
+                val currentDb = snap.currentDb
+                if (currentDb.isFinite()) {
+                    val clamped = currentDb.coerceIn(MIN_DB, MAX_DB)
+                    val fraction = (clamped - MIN_DB) / DB_SPAN
+                    val sweep = fraction * GAUGE_SWEEP_ANGLE_DEG
+                    val color = soundColors.colorForDb(clamped).copy(alpha = activeAlpha)
 
-                                    val tipRad = (GAUGE_START_ANGLE_DEG + sweep) * DEG_TO_RAD
-                                    val tipCenter = Offset(
-                                        x = centerX + radius * cos(tipRad),
-                                        y = centerY + radius * sin(tipRad),
-                                    )
-                                    drawCircle(
-                                        color = haloSurfaceColor,
-                                        radius = dotOuterRadius,
-                                        center = tipCenter,
-                                    )
-                                    drawCircle(
-                                        color = color,
-                                        radius = dotInnerRadius,
-                                        center = tipCenter,
-                                    )
-                                }
+                    drawArc(
+                        color = color,
+                        startAngle = GAUGE_START_ANGLE_DEG,
+                        sweepAngle = sweep.coerceAtLeast(1.5f),
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = activeStroke,
+                    )
 
-                                // Peak Hold radial tick marker.
-                                val peakDb = snap.peakHoldDb
-                                if (peakDb.isFinite()) {
-                                    val clampedPeak = peakDb.coerceIn(MIN_DB, MAX_DB)
-                                    val peakFraction = (clampedPeak - MIN_DB) / DB_SPAN
-                                    val peakRad = (GAUGE_START_ANGLE_DEG + peakFraction * GAUGE_SWEEP_ANGLE_DEG) * DEG_TO_RAD
-                                    val cosP = cos(peakRad)
-                                    val sinP = sin(peakRad)
-                                    val peakColor = soundColors.colorForDb(clampedPeak).copy(alpha = activeAlpha)
-                                    drawLine(
-                                        color = haloSurfaceColor,
-                                        start = Offset(centerX + peakInnerRadius * cosP, centerY + peakInnerRadius * sinP),
-                                        end = Offset(centerX + peakOuterRadius * cosP, centerY + peakOuterRadius * sinP),
-                                        strokeWidth = peakHaloStrokeWidth,
-                                        cap = StrokeCap.Round,
-                                    )
-                                    drawLine(
-                                        color = peakColor,
-                                        start = Offset(centerX + peakInnerRadius * cosP, centerY + peakInnerRadius * sinP),
-                                        end = Offset(centerX + peakOuterRadius * cosP, centerY + peakOuterRadius * sinP),
-                                        strokeWidth = peakTickStroke.width,
-                                        cap = StrokeCap.Round,
-                                    )
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LiveDbReadout(
-                        snapshot = snapshot,
-                        showDecimal = showDecimal,
-                        formatter = formatter,
-                        isDimmed = isDimmed,
-                        valueFontSizeSp = readoutFontSizeSp,
-                        unitFontSizeSp = unitFontSizeSp,
-                        unitBottomPadding = (12f * readoutScale).coerceIn(2f, 12f).dp,
-                        modifier = Modifier.padding(top = readoutTopShiftDp),
+                    val tipRad = (GAUGE_START_ANGLE_DEG + sweep) * DEG_TO_RAD
+                    val tipCenter = Offset(
+                        x = centerX + radius * cos(tipRad),
+                        y = centerY + radius * sin(tipRad),
+                    )
+                    drawCircle(
+                        color = haloSurfaceColor,
+                        radius = dotOuterRadius,
+                        center = tipCenter,
+                    )
+                    drawCircle(
+                        color = color,
+                        radius = dotInnerRadius,
+                        center = tipCenter,
+                    )
+                }
+
+                // Peak Hold radial tick marker.
+                val peakDb = snap.peakHoldDb
+                if (peakDb.isFinite()) {
+                    val clampedPeak = peakDb.coerceIn(MIN_DB, MAX_DB)
+                    val peakFraction = (clampedPeak - MIN_DB) / DB_SPAN
+                    val peakRad = (GAUGE_START_ANGLE_DEG + peakFraction * GAUGE_SWEEP_ANGLE_DEG) * DEG_TO_RAD
+                    val cosP = cos(peakRad)
+                    val sinP = sin(peakRad)
+                    val peakColor = soundColors.colorForDb(clampedPeak).copy(alpha = activeAlpha)
+                    drawLine(
+                        color = haloSurfaceColor,
+                        start = Offset(centerX + peakInnerRadius * cosP, centerY + peakInnerRadius * sinP),
+                        end = Offset(centerX + peakOuterRadius * cosP, centerY + peakOuterRadius * sinP),
+                        strokeWidth = peakHaloStrokeWidth,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = peakColor,
+                        start = Offset(centerX + peakInnerRadius * cosP, centerY + peakInnerRadius * sinP),
+                        end = Offset(centerX + peakOuterRadius * cosP, centerY + peakOuterRadius * sinP),
+                        strokeWidth = peakTickStrokeWidth,
+                        cap = StrokeCap.Round,
                     )
                 }
             }
-
-            // Always placed cleanly below the 240° gauge arc across all window sizes.
-            // Uses outer layout direction (RTL in Arabic) so label precedes LTR-isolated value.
+        },
+        content = {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                LiveDbReadout(
+                    snapshot = snapshot,
+                    showDecimal = showDecimal,
+                    formatter = formatter,
+                    isDimmed = isDimmed,
+                    valueFontSizeSp = 72f,
+                    unitFontSizeSp = 24f,
+                    unitBottomPadding = 12.dp,
+                )
+            }
             CompositionLocalProvider(LocalLayoutDirection provides outerLayoutDirection) {
                 PeakHoldChip(
                     snapshot = snapshot,
@@ -357,6 +360,65 @@ internal fun SoundLevelGauge(
                     isDimmed = isDimmed,
                 )
             }
+        },
+    ) { measurables, constraints ->
+        val readoutPlaceable = measurables[0].measure(Constraints())
+        val peakPlaceable = measurables[1].measure(
+            constraints.copy(minWidth = 0, minHeight = 0),
+        )
+        val peakHeightPx = peakPlaceable.height.toFloat().coerceAtLeast(defaultPeakReservePx)
+        peakReserveHolder.heightPx = peakHeightPx
+
+        val layoutWidth = if (constraints.hasBoundedWidth) {
+            constraints.maxWidth
+        } else {
+            maxOf(readoutPlaceable.width, peakPlaceable.width)
+        }
+        val layoutHeight = if (constraints.hasBoundedHeight) {
+            constraints.maxHeight
+        } else {
+            (layoutWidth * 0.92f).roundToInt()
+        }
+
+        val availableArcHeight = (layoutHeight - peakHeightPx - chipSpacingPx)
+            .coerceAtLeast(minAvailableArcHeightPx)
+        val strokeWidthPx = (min(layoutWidth.toFloat(), availableArcHeight) * 0.088f)
+            .coerceIn(minStrokePx, maxStrokePx)
+        val outerPaddingPx = strokeWidthPx * 0.72f
+        val maxRadiusByWidth = (layoutWidth - outerPaddingPx * 2f) / 2f
+        val maxRadiusByHeight = (availableArcHeight - outerPaddingPx * 2f) / 1.56f
+        val radiusPx = min(maxRadiusByWidth, maxRadiusByHeight).coerceAtLeast(minRadiusPx)
+        val arcHeightPx = radiusPx * 1.56f + outerPaddingPx * 2f
+        val totalHeight = arcHeightPx + chipSpacingPx + peakHeightPx
+        val contentTop = ((layoutHeight - totalHeight) / 2f).coerceAtLeast(0f)
+        val centerX = layoutWidth / 2f
+        val centerY = contentTop + outerPaddingPx + radiusPx
+
+        val innerDiameterPx = ((radiusPx - strokeWidthPx * 1.22f) * 2f).coerceAtLeast(1f)
+        val innerDiameterDp = innerDiameterPx / density.density
+        val fontScale = density.fontScale.coerceAtLeast(1f)
+        val targetScale = (innerDiameterDp / 230f).coerceIn(0.32f, 1f)
+        val maxFontScaleFit = 1.12f / fontScale
+        val widthFit = if (readoutPlaceable.width > 0) {
+            (innerDiameterPx * 0.88f) / readoutPlaceable.width.toFloat()
+        } else {
+            1f
+        }
+        val finalScale = minOf(targetScale, widthFit, maxFontScaleFit * targetScale)
+            .coerceIn(0.28f, 1f)
+
+        val peakTop = (contentTop + arcHeightPx + chipSpacingPx).roundToInt()
+        val peakX = ((layoutWidth - peakPlaceable.width) / 2f).roundToInt()
+
+        layout(layoutWidth, layoutHeight) {
+            readoutPlaceable.placeWithLayer(
+                x = (centerX - readoutPlaceable.width / 2f).roundToInt(),
+                y = (centerY - readoutPlaceable.height / 2f).roundToInt(),
+            ) {
+                scaleX = finalScale
+                scaleY = finalScale
+            }
+            peakPlaceable.placeRelative(x = peakX, y = peakTop)
         }
     }
 }
@@ -421,9 +483,14 @@ private fun LiveDbReadout(
     val reading by readingFlow.collectAsStateWithLifecycle(initialValue = initial)
 
     val soundColors = SoundMeterTheme.soundLevelColors
-    val readoutColor = reading.band
+    val targetReadoutColor = reading.band
         ?.let { soundColors.colorFor(it) }
         ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val readoutColor by animateColorAsState(
+        targetValue = targetReadoutColor,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "live_db_readout_color",
+    )
     val appliedColor = if (isDimmed) readoutColor.copy(alpha = 0.55f) else readoutColor
 
     val accessibleDescription = reading.accessibleDbText?.let {
@@ -515,12 +582,23 @@ private fun PeakHoldChip(
     val peak by peakFlow.collectAsStateWithLifecycle(initialValue = initial)
 
     val soundColors = SoundMeterTheme.soundLevelColors
-    val containerColor = peak.band
+    val colorSpec = MaterialTheme.motionScheme.fastEffectsSpec<Color>()
+    val targetContainerColor = peak.band
         ?.let { soundColors.containerColorFor(it) }
         ?: MaterialTheme.colorScheme.surfaceContainerHighest
-    val contentColor = peak.band
+    val targetContentColor = peak.band
         ?.let { soundColors.onContainerColorFor(it) }
         ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val containerColor by animateColorAsState(
+        targetValue = targetContainerColor,
+        animationSpec = colorSpec,
+        label = "peak_hold_container_color",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = targetContentColor,
+        animationSpec = colorSpec,
+        label = "peak_hold_content_color",
+    )
     val peakContentDescription = stringResource(R.string.cd_peak_hold, peak.peakText)
 
     Surface(
@@ -579,7 +657,7 @@ internal fun SoundLevelGraphCard(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -625,7 +703,7 @@ internal fun SoundLevelGraphCard(
                     Column(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .width(28.dp),
+                            .widthIn(min = 28.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.End,
                     ) {
