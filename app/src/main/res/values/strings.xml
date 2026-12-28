@@ -63,6 +63,9 @@
     <string name="cd_error_badge">Microphone error icon</string>
     <string name="state_paused">Paused</string>
     <string name="state_measuring">Measuring</string>
+    <string name="state_starting">Starting</string>
+    <string name="state_stopped">Stopped</string>
+    <string name="state_unavailable">Unavailable</string>
 
     <!-- Settings screen -->
     <string name="settings_title">Settings</string>

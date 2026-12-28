@@ -32,6 +32,7 @@ import com.kbseyam.soundmeter.feature.meter.domain.MicPermissionState
 internal class MicPermissionActions(
     val requestPermission: () -> Unit,
     val openAppSettings: () -> Unit,
+    val resolveRevokedPermission: () -> Unit,
 )
 
 /**
@@ -113,6 +114,7 @@ internal fun rememberMicPermissionActions(
             MicPermissionActions(
                 requestPermission = {},
                 openAppSettings = {},
+                resolveRevokedPermission = {},
             )
         }
     }
@@ -186,6 +188,26 @@ internal fun rememberMicPermissionActions(
             },
             openAppSettings = {
                 openApplicationSettings(context)
+            },
+            resolveRevokedPermission = {
+                val freshState = evaluateMicPermissionState(
+                    context = context,
+                    sawRationale = sawRationale,
+                    consecutiveSilentDenials = consecutiveSilentDenials,
+                )
+                currentCallback(freshState)
+                when (freshState) {
+                    MicPermissionState.DENIED -> {
+                        launcher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                    MicPermissionState.PERMANENTLY_DENIED,
+                    MicPermissionState.GRANTED,
+                    -> {
+                        // Fall back to app settings when permanently denied or when a
+                        // SecurityException occurred despite the runtime flag reading GRANTED.
+                        openApplicationSettings(context)
+                    }
+                }
             },
         )
     }

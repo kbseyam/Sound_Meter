@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.kbseyam.soundmeter.R
@@ -177,8 +178,15 @@ fun MeterScreen(
         showErrorOverlay -> MeterOverlayKind.ERROR
         else -> MeterOverlayKind.NONE
     }
-
-    val canReset = uiState.hasData || uiState.elapsedActiveMs > 0L
+    val hasOverlay = overlayKind != MeterOverlayKind.NONE
+    val canControlPlayback = hasPermission && !hasOverlay
+    val canReset = !hasOverlay && (uiState.hasData || uiState.elapsedActiveMs > 0L)
+    val toolbarStateDescription = stringResource(
+        resolveToolbarStateRes(
+            permissionState = uiState.permissionState,
+            status = uiState.status,
+        ),
+    )
 
     val motionScheme = MaterialTheme.motionScheme
     val colorScheme = MaterialTheme.colorScheme
@@ -261,7 +269,6 @@ fun MeterScreen(
                     // Keep a single MeterLiveContent mounted while permission is granted
                     // so overlays animate cleanly without tearing down/remounting Canvas.
                     Box(modifier = Modifier.fillMaxSize()) {
-                        val hasOverlay = overlayKind != MeterOverlayKind.NONE
                         MeterLiveContent(
                             uiState = uiState,
                             snapshot = snapshot,
@@ -319,17 +326,10 @@ fun MeterScreen(
                                         )
                                         else -> stringResource(R.string.status_starting_body)
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(colorScheme.background.copy(alpha = 0.56f))
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(
-                                                start = contentStartPadding + 8.dp,
-                                                end = contentEndPadding + 8.dp,
-                                                bottom = bottomContentPadding,
-                                            ),
-                                        contentAlignment = Alignment.Center,
+                                    MeterStatusOverlay(
+                                        startPadding = contentStartPadding + 8.dp,
+                                        endPadding = contentEndPadding + 8.dp,
+                                        bottomPadding = bottomContentPadding,
                                     ) {
                                         MicLoadingCard(
                                             title = title,
@@ -343,21 +343,18 @@ fun MeterScreen(
                                     val errorReason =
                                         (uiState.status as? AudioSessionStatus.Error)?.reason
                                             ?: AudioErrorReason.INITIALIZATION_FAILED
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(colorScheme.background.copy(alpha = 0.56f))
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(
-                                                start = contentStartPadding + 8.dp,
-                                                end = contentEndPadding + 8.dp,
-                                                bottom = bottomContentPadding,
-                                            ),
-                                        contentAlignment = Alignment.Center,
+                                    MeterStatusOverlay(
+                                        startPadding = contentStartPadding + 8.dp,
+                                        endPadding = contentEndPadding + 8.dp,
+                                        bottomPadding = bottomContentPadding,
                                     ) {
                                         MicErrorCard(
                                             reason = errorReason,
+                                            isPermissionPermanentlyDenied =
+                                                uiState.permissionState == MicPermissionState.PERMANENTLY_DENIED,
                                             onRetry = onRetry,
+                                            onGrantPermission = permissionActions.resolveRevokedPermission,
+                                            onOpenAppSettings = permissionActions.openAppSettings,
                                             compact = isShortChrome,
                                         )
                                     }
@@ -371,7 +368,8 @@ fun MeterScreen(
             if (useVerticalToolbar) {
                 MeterEndToolbar(
                     isManuallyPaused = uiState.isManuallyPaused,
-                    canControlPlayback = hasPermission,
+                    stateDescriptionText = toolbarStateDescription,
+                    canControlPlayback = canControlPlayback,
                     canReset = canReset,
                     onTogglePause = onTogglePause,
                     onReset = onReset,
@@ -386,7 +384,8 @@ fun MeterScreen(
             } else {
                 MeterBottomToolbar(
                     isManuallyPaused = uiState.isManuallyPaused,
-                    canControlPlayback = hasPermission,
+                    stateDescriptionText = toolbarStateDescription,
+                    canControlPlayback = canControlPlayback,
                     canReset = canReset,
                     onTogglePause = onTogglePause,
                     onReset = onReset,
@@ -1001,9 +1000,105 @@ private fun StatCard(
  *
  * Play / Pause / Reset icons are never mirrored in RTL.
  */
+private fun resolveToolbarStateRes(
+    permissionState: MicPermissionState,
+    status: AudioSessionStatus,
+): Int = when {
+    permissionState != MicPermissionState.GRANTED -> R.string.state_unavailable
+    status is AudioSessionStatus.Running -> R.string.state_measuring
+    status is AudioSessionStatus.PausedManual ||
+        status is AudioSessionStatus.PausedAuto -> R.string.state_paused
+    status is AudioSessionStatus.Starting ||
+        status is AudioSessionStatus.Retrying -> R.string.state_starting
+    status is AudioSessionStatus.Error -> R.string.state_unavailable
+    else -> R.string.state_stopped
+}
+
+@Composable
+private fun MeterStatusOverlay(
+    startPadding: Dp,
+    endPadding: Dp,
+    bottomPadding: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.56f))
+            .verticalScroll(rememberScrollState())
+            .padding(
+                start = startPadding,
+                end = endPadding,
+                bottom = bottomPadding,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun MeterToolbarIconButton(
+    iconRes: Int,
+    contentDescription: String,
+    tooltipPosition: ExpressiveTooltipPosition,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    ExpressiveTooltipBox(
+        tooltipText = contentDescription,
+        anchorPosition = tooltipPosition,
+    ) {
+        IconButton(
+            onClick = onClick,
+            shapes = IconButtonDefaults.shapes(),
+            enabled = enabled,
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = contentDescription,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PauseResumeIcon(
+    isPaused: Boolean,
+    label: String,
+) {
+    val motionScheme = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = isPaused,
+        transitionSpec = {
+            (fadeIn(motionScheme.fastEffectsSpec()) +
+                scaleIn(
+                    initialScale = 0.8f,
+                    animationSpec = motionScheme.fastSpatialSpec(),
+                )) togetherWith (
+                fadeOut(motionScheme.fastEffectsSpec()) +
+                    scaleOut(
+                        targetScale = 0.8f,
+                        animationSpec = motionScheme.fastSpatialSpec(),
+                    )
+                )
+        },
+        label = label,
+    ) { paused ->
+        Icon(
+            painter = painterResource(
+                if (paused) R.drawable.ic_play_arrow_24 else R.drawable.ic_pause_24,
+            ),
+            contentDescription = null,
+        )
+    }
+}
+
 @Composable
 private fun MeterBottomToolbar(
     isManuallyPaused: Boolean,
+    stateDescriptionText: String,
     canControlPlayback: Boolean,
     canReset: Boolean,
     onTogglePause: () -> Unit,
@@ -1012,9 +1107,6 @@ private fun MeterBottomToolbar(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
-    val stateDesc = stringResource(
-        if (isManuallyPaused) R.string.state_paused else R.string.state_measuring,
-    )
     val toggleLabel = stringResource(
         if (isManuallyPaused) R.string.action_resume else R.string.action_pause,
     )
@@ -1030,40 +1122,24 @@ private fun MeterBottomToolbar(
     ExpressiveFloatingToolbar(
         modifier = modifier,
         leadingContent = {
-            ExpressiveTooltipBox(
-                tooltipText = resetLabel,
-                anchorPosition = ExpressiveTooltipPosition.Above,
-            ) {
-                IconButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onReset()
-                    },
-                    shapes = IconButtonDefaults.shapes(),
-                    enabled = canReset,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_restart_alt_24),
-                        contentDescription = resetLabel,
-                    )
-                }
-            }
+            MeterToolbarIconButton(
+                iconRes = R.drawable.ic_restart_alt_24,
+                contentDescription = resetLabel,
+                tooltipPosition = ExpressiveTooltipPosition.Above,
+                enabled = canReset,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onReset()
+                },
+            )
         },
         trailingContent = {
-            ExpressiveTooltipBox(
-                tooltipText = settingsLabel,
-                anchorPosition = ExpressiveTooltipPosition.Above,
-            ) {
-                IconButton(
-                    onClick = onOpenSettings,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_settings_24),
-                        contentDescription = settingsLabel,
-                    )
-                }
-            }
+            MeterToolbarIconButton(
+                iconRes = R.drawable.ic_settings_24,
+                contentDescription = settingsLabel,
+                tooltipPosition = ExpressiveTooltipPosition.Above,
+                onClick = onOpenSettings,
+            )
         },
     ) {
         ExpressiveIconToggleButton(
@@ -1078,37 +1154,17 @@ private fun MeterBottomToolbar(
             shapes = ToggleButtonDefaults.shapesFor(48.dp),
             colors = expressiveVibrantToolbarToggleColors(),
             icon = {
-                AnimatedContent(
-                    targetState = isManuallyPaused,
-                    transitionSpec = {
-                        (fadeIn(motionScheme.fastEffectsSpec()) +
-                            scaleIn(
-                                initialScale = 0.8f,
-                                animationSpec = motionScheme.fastSpatialSpec(),
-                            )) togetherWith (
-                            fadeOut(motionScheme.fastEffectsSpec()) +
-                                scaleOut(
-                                    targetScale = 0.8f,
-                                    animationSpec = motionScheme.fastSpatialSpec(),
-                                )
-                            )
-                    },
+                PauseResumeIcon(
+                    isPaused = isManuallyPaused,
                     label = "meter_bottom_toggle_icon",
-                ) { paused ->
-                    Icon(
-                        painter = painterResource(
-                            if (paused) R.drawable.ic_play_arrow_24 else R.drawable.ic_pause_24,
-                        ),
-                        contentDescription = null,
-                    )
-                }
+                )
             },
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
             modifier = Modifier
                 .height(48.dp)
                 .semantics {
                     contentDescription = toggleContentDesc
-                    stateDescription = stateDesc
+                    stateDescription = stateDescriptionText
                 },
         ) {
             AnimatedContent(
@@ -1138,6 +1194,7 @@ private fun MeterBottomToolbar(
 @Composable
 private fun MeterEndToolbar(
     isManuallyPaused: Boolean,
+    stateDescriptionText: String,
     canControlPlayback: Boolean,
     canReset: Boolean,
     onTogglePause: () -> Unit,
@@ -1146,10 +1203,6 @@ private fun MeterEndToolbar(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
-    val motionScheme = MaterialTheme.motionScheme
-    val stateDesc = stringResource(
-        if (isManuallyPaused) R.string.state_paused else R.string.state_measuring,
-    )
     val toggleContentDesc = stringResource(
         if (isManuallyPaused) R.string.cd_resume else R.string.cd_pause,
     )
@@ -1160,40 +1213,24 @@ private fun MeterEndToolbar(
     ExpressiveVerticalFloatingToolbar(
         modifier = modifier,
         leadingContent = {
-            ExpressiveTooltipBox(
-                tooltipText = resetLabel,
-                anchorPosition = ExpressiveTooltipPosition.Start,
-            ) {
-                IconButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onReset()
-                    },
-                    shapes = IconButtonDefaults.shapes(),
-                    enabled = canReset,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_restart_alt_24),
-                        contentDescription = resetLabel,
-                    )
-                }
-            }
+            MeterToolbarIconButton(
+                iconRes = R.drawable.ic_restart_alt_24,
+                contentDescription = resetLabel,
+                tooltipPosition = ExpressiveTooltipPosition.Start,
+                enabled = canReset,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onReset()
+                },
+            )
         },
         trailingContent = {
-            ExpressiveTooltipBox(
-                tooltipText = settingsLabel,
-                anchorPosition = ExpressiveTooltipPosition.Start,
-            ) {
-                IconButton(
-                    onClick = onOpenSettings,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_settings_24),
-                        contentDescription = settingsLabel,
-                    )
-                }
-            }
+            MeterToolbarIconButton(
+                iconRes = R.drawable.ic_settings_24,
+                contentDescription = settingsLabel,
+                tooltipPosition = ExpressiveTooltipPosition.Start,
+                onClick = onOpenSettings,
+            )
         },
     ) {
         ExpressiveTooltipBox(
@@ -1215,33 +1252,13 @@ private fun MeterEndToolbar(
                     .size(48.dp)
                     .semantics {
                         contentDescription = toggleContentDesc
-                        stateDescription = stateDesc
+                        stateDescription = stateDescriptionText
                     },
             ) {
-                AnimatedContent(
-                    targetState = isManuallyPaused,
-                    transitionSpec = {
-                        (fadeIn(motionScheme.fastEffectsSpec()) +
-                            scaleIn(
-                                initialScale = 0.8f,
-                                animationSpec = motionScheme.fastSpatialSpec(),
-                            )) togetherWith (
-                            fadeOut(motionScheme.fastEffectsSpec()) +
-                                scaleOut(
-                                    targetScale = 0.8f,
-                                    animationSpec = motionScheme.fastSpatialSpec(),
-                                )
-                            )
-                    },
+                PauseResumeIcon(
+                    isPaused = isManuallyPaused,
                     label = "meter_end_toggle_icon",
-                ) { paused ->
-                    Icon(
-                        painter = painterResource(
-                            if (paused) R.drawable.ic_play_arrow_24 else R.drawable.ic_pause_24,
-                        ),
-                        contentDescription = null,
-                    )
-                }
+                )
             }
         }
     }

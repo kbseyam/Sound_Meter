@@ -63,6 +63,9 @@
     <string name="cd_error_badge">أيقونة خطأ الميكروفون</string>
     <string name="state_paused">متوقف</string>
     <string name="state_measuring">جارٍ القياس</string>
+    <string name="state_starting">جارٍ البدء</string>
+    <string name="state_stopped">متوقف</string>
+    <string name="state_unavailable">غير متاح</string>
 
     <!-- Settings screen -->
     <string name="settings_title">الإعدادات</string>
