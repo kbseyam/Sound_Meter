@@ -585,9 +585,11 @@ private fun SettingsScrollField(
                         } else {
                             MaterialTheme.colorScheme.outline
                         },
+                        textAlign = TextAlign.Center,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 if (forceLtr) {
