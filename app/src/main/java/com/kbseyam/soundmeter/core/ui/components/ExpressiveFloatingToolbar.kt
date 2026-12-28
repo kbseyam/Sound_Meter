@@ -17,6 +17,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonColors
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ToggleButtonShapes
+import androidx.compose.material3.ToggleButtonSize
 import androidx.compose.material3.VerticalFloatingToolbar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +34,23 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kbseyam.soundmeter.core.ui.theme.SoundMeterTheme
+
+/**
+ * High-contrast [ToggleButtonColors] tuned to sit inside a vibrant floating toolbar
+ * ([FloatingToolbarDefaults.vibrantFloatingToolbarColors]):
+ * - Unchecked (e.g., active/measuring -> Pause): crisp tonal pill against `primaryContainer`.
+ * - Checked (e.g., paused -> Resume CTA): high-emphasis `primary` / `onPrimary`.
+ */
+@Composable
+fun expressiveVibrantToolbarToggleColors(): ToggleButtonColors {
+    val colorScheme = MaterialTheme.colorScheme
+    return ToggleButtonDefaults.colors(
+        containerColor = colorScheme.surfaceContainerLowest,
+        contentColor = colorScheme.onPrimaryContainer,
+        checkedContainerColor = colorScheme.primary,
+        checkedContentColor = colorScheme.onPrimary,
+    )
+}
 
 /**
  * Flexible `RowScope` wrapper around Material 3 `1.6.0-alpha03` [HorizontalFloatingToolbar].
@@ -105,7 +126,8 @@ fun ExpressiveVerticalFloatingToolbar(
 
 /**
  * Thin wrapper isolating `@OptIn(ExperimentalMaterial3ExpressiveApi::class)` for the
- * `ToggleButton` overload with a dedicated morphing [icon] slot.
+ * `ToggleButton` overload with a dedicated morphing [icon] slot, explicit [buttonSize],
+ * [shapes], and [colors].
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -113,8 +135,14 @@ fun ExpressiveIconToggleButton(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    buttonSize: ToggleButtonSize = ToggleButtonDefaults.size,
     enabled: Boolean = true,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+    shapes: ToggleButtonShapes = ToggleButtonDefaults.shapesFor(buttonSize),
+    colors: ToggleButtonColors = ToggleButtonDefaults.colors(),
+    contentPadding: PaddingValues = ToggleButtonDefaults.contentPaddingFor(
+        buttonSize = buttonSize,
+        hasStartIcon = true,
+    ),
     icon: @Composable () -> Unit,
     content: @Composable RowScope.() -> Unit,
 ) {
@@ -122,29 +150,39 @@ fun ExpressiveIconToggleButton(
         checked = checked,
         onCheckedChange = onCheckedChange,
         modifier = modifier,
+        buttonSize = buttonSize,
         enabled = enabled,
         icon = icon,
+        shapes = shapes,
+        colors = colors,
         contentPadding = contentPadding,
         content = content,
     )
 }
 
 /**
- * Icon-only expressive [ToggleButton] wrapper sized for narrow vertical floating toolbars.
+ * Icon-only expressive [ToggleButton] wrapper sized for narrow vertical floating toolbars,
+ * exposing explicit [buttonSize], [shapes], and [colors].
  */
 @Composable
 fun ExpressiveCompactToggleButton(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    buttonSize: ToggleButtonSize = ToggleButtonDefaults.size,
     enabled: Boolean = true,
+    shapes: ToggleButtonShapes = ToggleButtonDefaults.shapesFor(buttonSize),
+    colors: ToggleButtonColors = ToggleButtonDefaults.colors(),
     content: @Composable RowScope.() -> Unit,
 ) {
     ToggleButton(
         checked = checked,
         onCheckedChange = onCheckedChange,
         modifier = modifier,
+        buttonSize = buttonSize,
         enabled = enabled,
+        shapes = shapes,
+        colors = colors,
         contentPadding = PaddingValues(0.dp),
         content = content,
     )

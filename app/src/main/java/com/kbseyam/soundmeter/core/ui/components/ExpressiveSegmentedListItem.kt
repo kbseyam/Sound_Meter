@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemElevation
@@ -17,9 +18,37 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kbseyam.soundmeter.core.ui.theme.SoundMeterTheme
+
+/**
+ * Returns an RTL-safe rounded shape for an item inside a connected horizontal expressive group,
+ * keeping outer corners large and inner corners tighter to match [SegmentedListItem] aesthetics.
+ */
+fun expressiveHorizontalSegmentShape(
+    index: Int,
+    count: Int,
+    outerCorner: Dp,
+    innerCorner: Dp = 4.dp,
+): Shape = when {
+    count <= 1 -> RoundedCornerShape(outerCorner)
+    index == 0 -> RoundedCornerShape(
+        topStart = outerCorner,
+        bottomStart = outerCorner,
+        topEnd = innerCorner,
+        bottomEnd = innerCorner,
+    )
+    index == count - 1 -> RoundedCornerShape(
+        topStart = innerCorner,
+        bottomStart = innerCorner,
+        topEnd = outerCorner,
+        bottomEnd = outerCorner,
+    )
+    else -> RoundedCornerShape(innerCorner)
+}
 
 /**
  * Non-interactive wrapper around Material 3 `1.6.0-alpha03` [SegmentedListItem].

@@ -29,14 +29,15 @@ import com.kbseyam.soundmeter.core.ui.theme.SoundMeterTheme
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 object ExpressiveIndicatorShapes {
     /** Soft organic morphing sequence for mic initialization and automatic retry states. */
-    val initializingPolygons: List<RoundedPolygon>
-        get() = listOf(
+    val initializingPolygons: List<RoundedPolygon> by lazy {
+        listOf(
             MaterialShapes.SoftBurst,
             MaterialShapes.Cookie9Sided,
             MaterialShapes.Oval,
             MaterialShapes.SoftBoom,
             MaterialShapes.Circle,
         )
+    }
 
     /** Polygon suitable for permission prompt badge backgrounds. */
     val permissionBadgePolygon: RoundedPolygon
@@ -46,7 +47,7 @@ object ExpressiveIndicatorShapes {
     val errorBadgePolygon: RoundedPolygon
         get() = MaterialShapes.SoftBurst
 
-    /** Converts a [RoundedPolygon] into a Compose [Shape]. */
+    /** Converts a [RoundedPolygon] into a Compose [Shape] (cached internally by Material 3). */
     @Composable
     fun toShape(polygon: RoundedPolygon): Shape = polygon.toShape()
 }
