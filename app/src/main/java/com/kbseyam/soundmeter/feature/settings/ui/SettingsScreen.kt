@@ -296,9 +296,48 @@ fun SettingsScreen(
         onResetCalibration,
     ) {
         {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             calibrationController.animateToExternalIndex(calibrationZeroIndex)
             onResetCalibration()
+        }
+    }
+
+    val onResponseModeSelectedWithHaptic = remember(
+        haptics,
+        uiState.settings.responseMode,
+        onResponseModeSelected,
+    ) {
+        { mode: ResponseMode ->
+            if (mode != uiState.settings.responseMode) {
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onResponseModeSelected(mode)
+            }
+        }
+    }
+
+    val onShowDecimalChangedWithHaptic = remember(
+        haptics,
+        uiState.settings.showDecimal,
+        onShowDecimalChanged,
+    ) {
+        { showDecimal: Boolean ->
+            if (showDecimal != uiState.settings.showDecimal) {
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onShowDecimalChanged(showDecimal)
+            }
+        }
+    }
+
+    val onThemeModeSelectedWithHaptic = remember(
+        haptics,
+        uiState.settings.themeMode,
+        onThemeModeSelected,
+    ) {
+        { mode: ThemeMode ->
+            if (mode != uiState.settings.themeMode) {
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onThemeModeSelected(mode)
+            }
         }
     }
 
@@ -411,7 +450,7 @@ fun SettingsScreen(
             ) {
                 MeasurementAndCalibrationGroup(
                     responseMode = uiState.settings.responseMode,
-                    onResponseModeSelected = onResponseModeSelected,
+                    onResponseModeSelected = onResponseModeSelectedWithHaptic,
                     calibrationOptions = calibrationOptions,
                     calibrationStepDb = uiState.calibrationStepDb,
                     calibrationController = calibrationController,
@@ -435,7 +474,7 @@ fun SettingsScreen(
                     durationController = durationController,
                     durationWheelCd = durationWheelCd,
                     showDecimal = uiState.settings.showDecimal,
-                    onShowDecimalChanged = onShowDecimalChanged,
+                    onShowDecimalChanged = onShowDecimalChangedWithHaptic,
                     keepScreenOn = uiState.settings.keepScreenOn,
                     onToggleKeepScreenOn = onToggleKeepScreenOn,
                     formatter = formatter,
@@ -450,7 +489,7 @@ fun SettingsScreen(
             ) {
                 AppearanceGroup(
                     themeMode = uiState.settings.themeMode,
-                    onThemeModeSelected = onThemeModeSelected,
+                    onThemeModeSelected = onThemeModeSelectedWithHaptic,
                 )
             }
         }

@@ -72,7 +72,7 @@ fun ExpressiveScrollField(
                 .distinctUntilChanged()
                 .drop(1)
                 .collect {
-                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                 }
         }
     }

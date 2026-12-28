@@ -1047,7 +1047,7 @@ private fun StatCard(
 
 /**
  * Floating expressive toolbar anchored at the bottom containing:
- * - Reset (`LongPress` haptic)
+ * - Reset (`Confirm` haptic)
  * - Morphing Pause / Resume [ToggleButton] (`ToggleOff` / `ToggleOn` haptics)
  * - Settings
  *
@@ -1181,7 +1181,7 @@ private fun MeterBottomToolbar(
                 tooltipPosition = ExpressiveTooltipPosition.Above,
                 enabled = canReset,
                 onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     onReset()
                 },
             )
@@ -1274,7 +1274,7 @@ private fun MeterEndToolbar(
                 tooltipPosition = ExpressiveTooltipPosition.Start,
                 enabled = canReset,
                 onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     onReset()
                 },
             )
